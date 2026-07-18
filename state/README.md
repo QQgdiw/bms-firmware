@@ -1,0 +1,19 @@
+# 项目状态概览
+
+## 项目目标
+
+为改版 BMS-C1 v0.4.2 部署 Zephyr 开发环境并完成 ESP32-C3 固件适配。硬件仓库 `E:\hardware\bms-c1` 只读。
+
+## 当前基线
+
+- 固件 Fork：`https://github.com/QQgdiw/bms-firmware.git`
+- 上游：`https://github.com/LibreSolar/bms-firmware.git`
+- 初始 HEAD：`654aabb4fb5ea7f015d1c41a9913800a018bb2d3`
+- 开发分支：`feat/bms-c1-v0.4.2-adaptation`
+- 目标 MCU：ESP32-C3-MINI-1-N4
+- 默认调试接口：GPIO18/19 原生 USB Serial/JTAG
+- 构建策略：源码在 E 盘，west 工作区和构建产物在 WSL ext4
+
+## 设计入口
+
+- `docs/superpowers/specs/2026-07-18-bms-c1-v0.4.2-firmware-adaptation-design.md`
