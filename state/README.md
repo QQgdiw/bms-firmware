@@ -17,3 +17,13 @@
 ## 设计入口
 
 - `docs/superpowers/specs/2026-07-18-bms-c1-v0.4.2-firmware-adaptation-design.md`
+- `docs/superpowers/plans/2026-07-18-zephyr-wsl-environment-implementation.md`
+- `docs/superpowers/plans/2026-07-18-bms-c1-v0.4.2-core-implementation.md`
+- `docs/superpowers/plans/2026-07-18-bms-c1-v0.4.2-display-bring-up-implementation.md`
+
+## 显示资料
+
+- 淘宝商品 ID：`679102912929`
+- 标题确认：0.96 英寸 IPS、80x160、ST7735 系列 SPI。
+- 首次上电 profile：x-offset 24、y-offset 0；最终值必须通过四边单像素边框实测。
+- 来源与访问限制：`state/evidence/display-panel-sources.json`

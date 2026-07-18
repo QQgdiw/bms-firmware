@@ -1,0 +1,47 @@
+{
+  "captured_at": "2026-07-18T22:40:00+08:00",
+  "taobao": {
+    "share_url": "https://e.tb.cn/h.8cWxNN2aKtUZ4V1?tk=ylnkgsOq6CXCZ225",
+    "item_id": "679102912929",
+    "resolved_detail_url": "https://pages-g.m.taobao.com/wow/z/app/detail-next/item/index?x-ssr=true&id=679102912929",
+    "user_supplied_title": "0.96寸IPS80*160tftst7735LCDSPI",
+    "confirmed_from_title": {
+      "diagonal_inch": 0.96,
+      "panel_type": "IPS TFT",
+      "width_px": 80,
+      "height_px": 160,
+      "display_controller": "ST7735 family",
+      "bus": "SPI"
+    },
+    "access_result": {
+      "short_link_http": "resolved successfully",
+      "interactive_browser": "unavailable in current session; browser list was empty",
+      "detail_ssr": "login/anti-bot shell; no product JSON returned",
+      "claim_limit": "SKU options, detail images, panel offsets and gamma were not verified from the Taobao detail page"
+    }
+  },
+  "zephyr": {
+    "repository": "https://github.com/zephyrproject-rtos/zephyr",
+    "revision": "df4fd4282495c350fbfe037e50b9a1ffccbfb56b",
+    "facts": [
+      "sitronix,st7735r explicitly supports ST7735R and ST7735S",
+      "zephyr,mipi-dbi-spi requires spi-dev and supports optional reset-gpios",
+      "hynitron,cst8xx supports timer polling when irq-gpios is absent and optional rst-gpios"
+    ]
+  },
+  "adafruit_reference_profile": {
+    "repository": "https://github.com/adafruit/Adafruit-ST7735-Library",
+    "revision": "62112b90eddcb2ecc51f474e9fe98b68eb26cb2a",
+    "source_file": "Adafruit_ST7735.cpp",
+    "profile": "INITR_MINI160x80",
+    "width_px": 160,
+    "height_px": 80,
+    "colstart": 24,
+    "rowstart": 0,
+    "alternate_plugin_colstart": 26,
+    "alternate_plugin_rowstart": 1,
+    "positive_gamma": [2, 28, 7, 18, 55, 50, 41, 45, 41, 37, 43, 57, 0, 1, 3, 16],
+    "negative_gamma": [3, 29, 7, 6, 46, 44, 41, 45, 46, 46, 55, 63, 0, 0, 2, 16],
+    "applicability": "initial bring-up profile only; final offsets require a full-border physical display test on the purchased panel"
+  }
+}

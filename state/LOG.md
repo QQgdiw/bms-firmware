@@ -10,3 +10,13 @@
 - 上游 v0.4 overlay 将 GPIO6/7 作为旧 RS485 禁用脚；改版复用为显示 SPI。
 - 2026-07-03 的硬件分析报告输入哈希与当前原理图不一致，不得作为当前结论。
 - CST816D 无 INT、ST7735S 无软件 CS/RESET、分口并联 MOS 控制均需用真实驱动和硬件验证，当前不宣称已支持。
+
+## 2026-07-18：实施计划证据
+
+- Zephyr v4.4 自带 `hynitron,cst8xx` 驱动；没有 `irq-gpios` 时使用定时轮询，`rst-gpios` 可省略。
+- Zephyr v4.4 的 `sitronix,st7735r` 支持 ST7735S，但面板分辨率、X/Y offset 和 gamma 仍需供应商资料确认。
+- 当前原理图中 U4 PDSG（39 脚）经 Q12 从 BAT+ 向 PACK+ 形成母线预放电；PCHG（40 脚）经 Q13 从 CPACK+ 向 BAT+ 形成低电芯电压预充电。
+- TI TRM SLUUBY2B 第 168 页确认：改版的并联充放电路径要求 `FET Options[SFET]=0`，不得沿用上游串联模式的 `SFET=1`。
+- TI TRM SLUUBY2B 第 35、169 页确认 PCHG/PDSG 的启动、停止、超时与压差语义；详细哈希和参数证据见 `datasheets/manifest.json`。
+- 淘宝短链解析到商品 ID `679102912929`，但当前会话浏览器列表为空，详情 SSR/API 又被登录与反爬页阻断；只把用户提供的标题用于确认 80x160，不宣称已读取淘宝 SKU 或详情图。
+- Adafruit `INITR_MINI160x80` 在 commit `62112b90...` 使用 colstart 24、rowstart 0；插件变体为 26、1。两者只能作为试验 profile，最终 offset 由实物四边边框测试决定。
