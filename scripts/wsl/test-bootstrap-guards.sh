@@ -12,6 +12,24 @@ if [[ "$status" -ne 2 ]]; then
     exit 1
 fi
 
+set +e
+BMS_WEST_ROOT=/mnt "$script_dir/bootstrap-zephyr.sh" --check-only
+status=$?
+set -e
+if [[ "$status" -ne 2 ]]; then
+    echo "expected exact /mnt workspace rejection with exit 2, got $status" >&2
+    exit 1
+fi
+
+set +e
+BMS_WEST_ROOT=/dev/shm/bms-firmware "$script_dir/bootstrap-zephyr.sh" --check-only
+status=$?
+set -e
+if [[ "$status" -ne 2 ]]; then
+    echo "expected non-ext4 workspace rejection with exit 2, got $status" >&2
+    exit 1
+fi
+
 BMS_WEST_ROOT="${HOME}/workspaces/bms-firmware-test" \
     "$script_dir/bootstrap-zephyr.sh" --check-only
 
@@ -107,6 +125,10 @@ if [[ ! -f "$mock_root/workspace/.west/config" ]]; then
 fi
 if [[ ! -f "$mock_root/workspace/manifest/west.yml" ]]; then
     echo "west manifest copy must be created below the ext4 workspace" >&2
+    exit 1
+fi
+if [[ "$(readlink "$mock_root/workspace/bms-firmware")" != "$mock_root/source" ]]; then
+    echo "source must remain a symlink to the configured E: source root" >&2
     exit 1
 fi
 expected_west_args=$(printf '%s\n%s\n' \

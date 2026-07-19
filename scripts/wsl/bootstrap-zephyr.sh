@@ -3,13 +3,29 @@ set -euo pipefail
 
 west_root="${BMS_WEST_ROOT:-${HOME}/workspaces/bms-firmware}"
 source_root="${BMS_SOURCE_ROOT:-/mnt/e/hardware/bms-firmware}"
+west_root="$(realpath -m "$west_root")"
 
 case "$west_root" in
-    /mnt/*)
+    /mnt|/mnt/*)
         echo "west workspace must be on WSL ext4: $west_root" >&2
         exit 2
         ;;
 esac
+
+if (( EUID == 0 )); then
+    echo "bootstrap must run as a normal user; install system packages separately as root" >&2
+    exit 3
+fi
+
+probe_path="$west_root"
+while [[ ! -e "$probe_path" && "$probe_path" != "/" ]]; do
+    probe_path="$(dirname "$probe_path")"
+done
+workspace_fs="$(stat -f -c %T "$probe_path")"
+if [[ "$workspace_fs" != "ext2/ext3" ]]; then
+    echo "west workspace must be on WSL ext4 (reported as ext2/ext3), got $workspace_fs: $west_root" >&2
+    exit 2
+fi
 
 if [[ "${1:-}" == "--check-only" ]]; then
     exit 0
@@ -19,7 +35,8 @@ magic_package=libmagic1
 if dpkg-query -W -f='${db:Status-Status}\n' libmagic1t64 2>/dev/null \
     | grep -qx installed; then
     magic_package=libmagic1t64
-elif ! apt-cache show "$magic_package" >/dev/null 2>&1; then
+elif [[ "$(apt-cache policy "$magic_package" 2>/dev/null \
+    | awk '$1 == "Candidate:" { print $2 }')" == "(none)" ]]; then
     magic_package=libmagic1t64
 fi
 system_packages=(
@@ -46,10 +63,6 @@ if [[ ! -f "$source_root/west.yml" ]]; then
 fi
 
 mkdir -p "$west_root"
-if [[ "$(stat -f -c %T "$west_root")" == "9p" ]]; then
-    echo "west workspace resolved to a Windows mount: $west_root" >&2
-    exit 2
-fi
 
 manifest_root="$west_root/manifest"
 mkdir -p "$manifest_root"

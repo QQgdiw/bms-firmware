@@ -7,6 +7,8 @@
 - 不得以 root 身份运行完整 bootstrap：系统包缺失分支使用 `sudo -n`，环境创建必须由普通用户执行，否则 west/venv/SDK 会变成 root 所有。
 - west `init -l` 会解析 E 盘 symlink 的真实路径并把 `.west` 放到 Windows worktree 父目录。修复为把 `west.yml` 复制到 ext4 的 `manifest/`，在 ext4 中 `west init -l manifest`，源码仍通过 `bms-firmware` symlink 保持在 E 盘。
 - 验收结果：`west topdir=/home/crocodile/workspaces/bms-firmware`；`.west`、`.venv`、`zephyr`、`zephyr-sdk` 的 `stat -f` 均为 `ext2/ext3`，所有权为 `crocodile:crocodile`；源码 symlink 类型为 `v9fs`。
+- 复审修复：canonicalize `BMS_WEST_ROOT` 后拒绝 `/mnt` 及其子路径，`--check-only` 也检查文件系统；仅接受 WSL ext4 的 `ext2/ext3` 报告值，并拒绝 root 执行。重复运行已成功，workspace 所有权保持普通用户。
+- WSL Git 无法读取 Windows worktree 的 `.git` 文件，因此 review package 用同一提交范围的 Windows Git 生成；源码 Git 状态和提交仍由 Windows Git 验证。
 
 ## 2026-07-19：实施隔离
 
