@@ -4,6 +4,7 @@
 
 - 用户选择顺序式子代理开发，并明确授权在固件仓库 `.worktrees/` 下创建隔离 worktree。
 - `.worktrees/` 原先未被 Git 忽略；创建前先加入 `.gitignore`，避免隔离目录污染仓库状态。
+- 隔离实施分支为 `feat/bms-c1-v0.4.2-implementation`；本地 SDD 账本 `.superpowers/` 也被忽略，不进入固件提交历史。
 - 源码仍位于 E 盘；west 元数据、Zephyr 依赖、Python 虚拟环境、SDK 与所有构建树仍必须位于 WSL ext4。
 
 ## 2026-07-18：设计基线

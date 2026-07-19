@@ -16,7 +16,7 @@
 
 ## 实施阶段
 
-- [ ] 创建隔离 worktree 并完成基线验证。
+- [x] 创建隔离 worktree 并确认干净 Git 基线、Ubuntu WSL 2。
 - [ ] 部署并验收 WSL west/Zephyr 环境。
 - [ ] 构建上游 bms_c1@0.4.0 基线。
 - [ ] 实现并构建 bms_c1@0.4.2。
