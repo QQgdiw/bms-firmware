@@ -19,6 +19,7 @@
 - [x] 创建隔离 worktree 并确认干净 Git 基线、Ubuntu WSL 2。
 - [x] 部署并验收 WSL west/Zephyr 环境（ext4 bootstrap、west update、Python requirements、SDK）。
 - [x] 增加确定性环境 verifier，并验证 west topdir、工具版本、ext4、源码 symlink 与 `bms_c1` board discovery。
+- [x] 复现 normal/sysbuild 上游基线构建并运行 Twister integration（4/4 配置、51/51 cases）。
 - [ ] 构建上游 bms_c1@0.4.0 基线。
 - [ ] 实现并构建 bms_c1@0.4.2。
 - [ ] 适配 BQ76952、功率路径、显示和触摸。
