@@ -94,6 +94,9 @@ if [[ "${1:-}" == "init" ]]; then
     touch .west/config
     exit 0
 fi
+if [[ "${1:-}" == "config" ]]; then
+    exit 0
+fi
 exit 43
 WEST
 chmod +x "$venv_dir/bin/python" "$venv_dir/bin/west"
@@ -133,6 +136,7 @@ if [[ "$(readlink "$mock_root/workspace/bms-firmware")" != "$mock_root/source" ]
 fi
 expected_west_args=$(printf '%s\n%s\n' \
     "$mock_root/workspace|init -l manifest" \
+    "$mock_root/workspace|config manifest.path bms-firmware" \
     "$mock_root/workspace|update")
 if [[ "$(< "$mock_root/west-args")" != "$expected_west_args" ]]; then
     echo "west must initialize and update from the ext4 workspace" >&2

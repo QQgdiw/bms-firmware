@@ -84,6 +84,7 @@ if [[ ! -d "$west_root/.west" ]]; then
     (cd "$west_root" && .venv/bin/west init -l manifest)
 fi
 
+(cd "$west_root" && .venv/bin/west config manifest.path bms-firmware)
 (cd "$west_root" && .venv/bin/west update)
 (cd "$west_root" && .venv/bin/west zephyr-export)
 "$west_root/.venv/bin/python" -m pip install \
