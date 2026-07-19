@@ -1,0 +1,39 @@
+/*
+ * Copyright (c) The Libre Solar Project Contributors
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#include <dt-bindings/bms_ic/bq769x2.h>
+
+/ {
+	pcb {
+		version-str = "v0.4.2";
+		version-num = <4>;
+	};
+};
+
+&transceiver0 {
+	/delete-property/ standby-gpios;
+	status = "disabled";
+};
+
+&pinctrl {
+	i2c0_default: i2c0_default {
+		group1 {
+			pinmux = <I2C0_SDA_GPIO8>,
+				 <I2C0_SCL_GPIO9>;
+			bias-pull-up;
+			drive-open-drain;
+			output-high;
+		};
+	};
+};
+
+&bq76952 {
+	dfetoff-pin-config = <0x07>;
+	shunt-temp-pin = <BQ769X2_PIN_DFETOFF>;
+	shunt-resistor-uohm = <200>;
+	pdsg-timeout-ms = <2500>;
+	pdsg-stop-delta-mv = <500>;
+};
