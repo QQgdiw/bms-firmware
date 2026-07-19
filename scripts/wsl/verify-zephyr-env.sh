@@ -14,7 +14,8 @@ case "$west_root" in
 esac
 
 workspace_fs="$(stat -f -c %T "$west_root")"
-if [[ "$workspace_fs" != "ext2/ext3" ]]; then
+workspace_mount_fs="$(findmnt -T "$west_root" -no FSTYPE)"
+if [[ "$workspace_fs" != "ext2/ext3" || "$workspace_mount_fs" != "ext4" ]]; then
     echo "west workspace must be on WSL ext4 (reported as ext2/ext3), got $workspace_fs: $west_root" >&2
     exit 2
 fi

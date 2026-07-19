@@ -10,6 +10,7 @@
 - 复审修复：canonicalize `BMS_WEST_ROOT` 后拒绝 `/mnt` 及其子路径，`--check-only` 也检查文件系统；仅接受 WSL ext4 的 `ext2/ext3` 报告值，并拒绝 root 执行。重复运行已成功，workspace 所有权保持普通用户。
 - 最终边界：`BMS_SOURCE_ROOT` 使用 `realpath -e` 规范化；若 workspace 中已有真实的 `bms-firmware` 目录，bootstrap 在任何复制/覆盖前拒绝继续，避免破坏数据。
 - Task 2 verifier 首次发现普通 `west boards` 无法发现 `bms_c1`：`.west/config` 仍指向 ext4 manifest 副本，E 盘源码没有作为 manifest/module 被发现。bootstrap 现在只用副本创建 `.west`，随后执行 `west config manifest.path bms-firmware` 切回源码 symlink；普通 `west boards` 已实测输出 `bms_c1`。
+- Task 2 verifier 真实通过：`state/logs/zephyr-env-final-verification.log`；`west topdir`、Python 3.12.3、west 1.5.0、CMake 3.28.3、Ninja 1.11.1、Git 2.43.0、`bms_c1` board discovery 均有输出。`findmnt` 额外确认目标挂载类型为 ext4，避免仅凭 `stat` 的 ext2/ext3 兼容名称。
 - WSL Git 无法读取 Windows worktree 的 `.git` 文件，因此 review package 用同一提交范围的 Windows Git 生成；源码 Git 状态和提交仍由 Windows Git 验证。
 
 ## 2026-07-19：实施隔离

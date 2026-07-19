@@ -16,6 +16,7 @@
 - 构建策略：源码在 E 盘，west 工作区和构建产物在 WSL ext4
 - 已验收环境：`/home/crocodile/workspaces/bms-firmware`，west 1.5.0，Zephyr v4.4-branch，Zephyr SDK 安装完成
 - WSL 中的 `bms-firmware` symlink 指向当前 E 盘隔离 worktree；`.west`、`.venv`、Zephyr、modules、SDK 均留在 ext4
+- 环境 verifier：`scripts/wsl/verify-zephyr-env.sh`；在隔离 worktree 上运行时显式设置 `BMS_SOURCE_ROOT`，默认值仍为主 checkout。
 
 ## 设计入口
 
