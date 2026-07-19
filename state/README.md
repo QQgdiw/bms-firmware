@@ -9,7 +9,7 @@
 - 固件 Fork：`https://github.com/QQgdiw/bms-firmware.git`
 - 上游：`https://github.com/LibreSolar/bms-firmware.git`
 - 初始 HEAD：`654aabb4fb5ea7f015d1c41a9913800a018bb2d3`
-- 开发分支：`feat/bms-c1-v0.4.2-adaptation`
+- 开发分支：`feat/bms-c1-v0.4.2-implementation`
 - 实施方式：仓库内 `.worktrees/` 隔离 worktree，顺序式子代理开发
 - 目标 MCU：ESP32-C3-MINI-1-N4
 - 默认调试接口：GPIO18/19 原生 USB Serial/JTAG
@@ -19,6 +19,7 @@
 - 环境 verifier：`scripts/wsl/verify-zephyr-env.sh`；在隔离 worktree 上运行时显式设置 `BMS_SOURCE_ROOT`，默认值仍为主 checkout。
 - 构建 wrapper：`scripts/wsl/build-bms.sh`；构建名只允许安全字符，canonical build root 与 `findmnt` ext4 校验防止路径穿越或 symlink 逃逸。
 - Core Task 1 已注册 `bms_c1@0.4.2`；生成 DTS/Kconfig contract 与 v0.3/v0.4 回归均通过。
+- Core Task 2 已适配并联 FET 与 PCHG 阈值：v0.4.2 使用 `FET Options=0x1C`，旧板保持 `0x1D`；非法/非有限阈值在进入 CONFIG_UPDATE 前返回 `-EINVAL`。
 
 ## 设计入口
 

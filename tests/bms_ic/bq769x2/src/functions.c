@@ -40,6 +40,38 @@ ZTEST(bq769x2_functions, test_parallel_fet_precharge_settings)
     zassert_equal(0x0C, bq769x2_emul_get_data_mem(bms_ic_emul, BQ769X2_SET_FET_PCHG_STOP_V + 1));
 }
 
+ZTEST(bq769x2_functions, test_rejects_invalid_precharge_thresholds_before_config_update)
+{
+    struct {
+        float start;
+        float stop;
+    } invalid[] = {
+        {-0.1F, 3.1F},
+        {3.2F, 3.1F},
+        {3.1F, 32.768F},
+        {NAN, 3.1F},
+        {3.1F, NAN},
+    };
+
+    for (size_t i = 0; i < ARRAY_SIZE(invalid); i++) {
+        bms.ic_conf.pchg_start_voltage = invalid[i].start;
+        bms.ic_conf.pchg_stop_voltage = invalid[i].stop;
+        bq769x2_emul_set_direct_mem(bms_ic_emul, BQ769X2_CMD_BATTERY_STATUS, 0);
+
+        int err = bms_ic_configure(bms.ic_dev, &bms.ic_conf, BMS_IC_CONF_VOLTAGE_REGS);
+
+        zassert_equal(-EINVAL, err, "case %u returned %d", i, err);
+        zassert_equal(0, bq769x2_emul_get_direct_mem(bms_ic_emul,
+                                                      BQ769X2_CMD_BATTERY_STATUS),
+                      "case %u left CONFIG_UPDATE enabled", i);
+    }
+
+    bms.ic_conf.pchg_start_voltage = 2.8F;
+    bms.ic_conf.pchg_stop_voltage = 3.1F;
+    int err = bms_ic_configure(bms.ic_dev, &bms.ic_conf, BMS_IC_CONF_VOLTAGE_REGS);
+    zassert_equal(BMS_IC_CONF_VOLTAGE_REGS, err, "valid recovery config err=%d", err);
+}
+
 static const float shunt_res_mohm = DT_PROP(DT_ALIAS(bms_ic), shunt_resistor_uohm) / 1000.0F;
 
 /*

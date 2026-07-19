@@ -15,6 +15,9 @@
 - Task 3 复审修复：构建 wrapper 对 workspace/build 做 canonical + `findmnt ext4` 校验，拒绝不安全 build name、`/mnt` 路径和 symlink 逃逸；负向证据见 `task3-final-negative-*.log`，强化后构建见 `task3-final-build-hardening.log`。
 - Core Task 1 证据：`333c536` 注册 `bms_c1@0.4.2`；v0.4.2 构建、DTS/Kconfig contract、v0.4/v0.3 回归均通过。CAN always-on 通过禁用 GPIO PHY driver、保留 `twai.phys` 元数据表达，不复用 GPIO10。
 - WSL Git 无法读取 Windows worktree 的 `.git` 文件，因此 review package 用同一提交范围的 Windows Git 生成；源码 Git 状态和提交仍由 Windows Git 验证。
+- Core Task 2 审查发现非法 PCHG 阈值在进入 CONFIG_UPDATE 后直接返回，芯片可能滞留配置模式；红灯日志 `core-task2-invalid-red.log` 明确报出 `case 0 left CONFIG_UPDATE enabled`。
+- 修复把有限值、0..32.767 V 范围和 start/stop 顺序校验移到 CONFIG_UPDATE 入口之前。`core-task2-invalid-green.log` 为 22/22，`core-task2-all-tests.log` 为 4/4 configurations、53/53 cases。
+- `core-task2-board-builds.log` 记录 v0.4/v0.4.2 normal 与 sysbuild 四次构建；west 顶层的源码是 `bms-firmware/` symlink，因此 wrapper 从顶层调用时路径必须是 `bms-firmware/scripts/wsl/build-bms.sh`。
 
 ## 2026-07-19：实施隔离
 

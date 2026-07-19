@@ -593,6 +593,17 @@ static int bms_ic_bq769x2_configure(const struct device *dev, struct bms_ic_conf
     uint32_t actual_flags = 0;
     int err = 0;
 
+    if (flags & BMS_IC_CONF_VOLTAGE_REGS) {
+        if (!isfinite(ic_conf->pchg_start_voltage) ||
+            !isfinite(ic_conf->pchg_stop_voltage) ||
+            ic_conf->pchg_start_voltage < 0.0F ||
+            ic_conf->pchg_start_voltage > 32.767F ||
+            ic_conf->pchg_stop_voltage < ic_conf->pchg_start_voltage ||
+            ic_conf->pchg_stop_voltage > 32.767F) {
+            return -EINVAL;
+        }
+    }
+
     err |= bq769x2_config_update_mode(dev, true);
 
     if (flags & BMS_IC_CONF_VOLTAGE_LIMITS) {
@@ -626,11 +637,6 @@ static int bms_ic_bq769x2_configure(const struct device *dev, struct bms_ic_conf
     }
 
     if (flags & BMS_IC_CONF_VOLTAGE_REGS) {
-        if (ic_conf->pchg_start_voltage < 0.0F ||
-            ic_conf->pchg_stop_voltage < ic_conf->pchg_start_voltage ||
-            ic_conf->pchg_stop_voltage > 32.767F) {
-            return -EINVAL;
-        }
         err |= bq769x2_configure_voltage_regs(dev, ic_conf);
         err |= bq769x2_datamem_write_i2(dev, BQ769X2_SET_FET_PCHG_START_V,
                                         (int16_t)lroundf(ic_conf->pchg_start_voltage * 1000.0F));

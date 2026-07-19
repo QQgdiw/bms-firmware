@@ -21,8 +21,10 @@
 - [x] 增加确定性环境 verifier，并验证 west topdir、工具版本、ext4、源码 symlink 与 `bms_c1` board discovery。
 - [x] 复现 normal/sysbuild 上游基线构建并运行 Twister integration（4/4 配置、51/51 cases）。
 - [x] 注册 v0.4.2 board revision 并完成 overlay/DTS/Kconfig contract 与旧 revision 回归。
-- [ ] 构建上游 bms_c1@0.4.0 基线。
+- [x] 构建上游 bms_c1@0.4.0 基线。
 - [ ] 实现并构建 bms_c1@0.4.2。
 - [ ] 适配 BQ76952、功率路径、显示和触摸。
+  - [x] 适配 BQ76952 并联 FET、PCHG/PDSG 配置与 PCHG 阈值校验。
+  - [ ] 适配显示和触摸。
 - [ ] 完成自动化测试。
 - [ ] 完成 USB 与实物板分阶段验证。

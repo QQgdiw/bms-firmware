@@ -250,6 +250,7 @@ __subsystem struct bms_ic_driver_api
  *
  * @retval appl_flags successfully applied configuration flags (may be different than requested)
  * @retval -ENOTSUP if none of the requested flags is supported
+ * @retval -EINVAL if a requested configuration value is invalid
  * @retval -EIO for communication error
  */
 static inline int bms_ic_configure(const struct device *dev, struct bms_ic_conf *ic_conf,
