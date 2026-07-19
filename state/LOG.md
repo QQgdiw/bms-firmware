@@ -46,3 +46,5 @@
 - TI TRM SLUUBY2B 第 35、169 页确认 PCHG/PDSG 的启动、停止、超时与压差语义；详细哈希和参数证据见 `datasheets/manifest.json`。
 - 淘宝短链解析到商品 ID `679102912929`，但当前会话浏览器列表为空，详情 SSR/API 又被登录与反爬页阻断；只把用户提供的标题用于确认 80x160，不宣称已读取淘宝 SKU 或详情图。
 - Adafruit `INITR_MINI160x80` 在 commit `62112b90...` 使用 colstart 24、rowstart 0；插件变体为 26、1。两者只能作为试验 profile，最终 offset 由实物四边边框测试决定。
+
+- 2026-07-19：新增根目录 GUIDE.md，记录源码树、关键文件、WSL ext4 构建路径、普通/sysbuild 产物、west 烧录、USB 串口、ESP USB-JTAG/OpenOCD 调试和常见故障排查。
