@@ -17,6 +17,11 @@ if (( EUID == 0 )); then
     exit 3
 fi
 
+if ! source_root="$(realpath -e "$source_root")"; then
+    echo "firmware source root does not exist: $source_root" >&2
+    exit 2
+fi
+
 probe_path="$west_root"
 while [[ ! -e "$probe_path" && "$probe_path" != "/" ]]; do
     probe_path="$(dirname "$probe_path")"
@@ -65,6 +70,10 @@ fi
 mkdir -p "$west_root"
 
 manifest_root="$west_root/manifest"
+if [[ -e "$west_root/bms-firmware" && ! -L "$west_root/bms-firmware" ]]; then
+    echo "refusing to replace existing non-symlink: $west_root/bms-firmware" >&2
+    exit 2
+fi
 mkdir -p "$manifest_root"
 cp "$source_root/west.yml" "$manifest_root/west.yml"
 ln -sfn "$source_root" "$west_root/bms-firmware"
