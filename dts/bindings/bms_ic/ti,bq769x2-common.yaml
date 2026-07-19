@@ -123,6 +123,10 @@ properties:
     description: |
       Enable automatic pre-discharge (bus precharge) before switching on DSG FETs.
 
+  parallel-fets:
+    type: boolean
+    description: Select parallel CHG/DSG paths by clearing FET Options SFET.
+
   pdsg-timeout-ms:
     type: int
     default: 2000

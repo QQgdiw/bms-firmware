@@ -63,6 +63,8 @@
 		shunt-temp-pin = <BQ769X2_PIN_DFETOFF>;
 		board-max-current = <200>;
 		shunt-resistor-uohm = <1500>;
+		parallel-fets;
+		auto-pdsg;
 		status = "okay";
 	};
 };

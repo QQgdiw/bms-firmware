@@ -113,6 +113,9 @@ void bms_init_config(struct bms_context *bms, enum bms_cell_type type, float nom
             break;
     }
 
+    bms->ic_conf.pchg_start_voltage = bms->ic_conf.cell_dis_voltage_limit;
+    bms->ic_conf.pchg_stop_voltage = bms->ic_conf.cell_uv_reset;
+
     /* trigger alert for all possible errors by default */
     bms->ic_conf.alert_mask = BMS_ERR_ALL;
 }

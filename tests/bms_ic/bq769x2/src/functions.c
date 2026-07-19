@@ -9,6 +9,7 @@
 #include <zephyr/ztest.h>
 
 #include "bq769x2_emul.h"
+#include "bq769x2_registers.h"
 
 #include "bms_setup.h"
 
@@ -19,6 +20,27 @@
 static const struct emul *bms_ic_emul = EMUL_DT_GET(DT_ALIAS(bms_ic));
 
 extern struct bms_context bms;
+
+ZTEST(bq769x2_functions, test_parallel_fet_precharge_settings)
+{
+    bms_init_config(&bms, CELL_TYPE_LFP, 10.0F);
+    bms.ic_conf.pchg_start_voltage = 2.8F;
+    bms.ic_conf.pchg_stop_voltage = 3.1F;
+    bms.ic_conf.cell_ov_limit = 4.2F;
+    bms.ic_conf.cell_ov_reset = 4.1F;
+    bms.ic_conf.cell_uv_limit = 2.5F;
+    bms.ic_conf.cell_uv_reset = 3.1F;
+    bms.ic_conf.cell_ov_delay_ms = 2000;
+    bms.ic_conf.cell_uv_delay_ms = 2000;
+    int err = bms_ic_configure(bms.ic_dev, &bms.ic_conf, BMS_IC_CONF_VOLTAGE_REGS);
+    zassert_equal(BMS_IC_CONF_VOLTAGE_REGS, err, "parallel config err=%d", err);
+    zassert_ok(err);
+    zassert_equal(0x1C, bq769x2_emul_get_data_mem(bms_ic_emul, BQ769X2_SET_FET_OPTIONS));
+    zassert_equal(0xF0, bq769x2_emul_get_data_mem(bms_ic_emul, BQ769X2_SET_FET_PCHG_START_V));
+    zassert_equal(0x0A, bq769x2_emul_get_data_mem(bms_ic_emul, BQ769X2_SET_FET_PCHG_START_V + 1));
+    zassert_equal(0x1C, bq769x2_emul_get_data_mem(bms_ic_emul, BQ769X2_SET_FET_PCHG_STOP_V));
+    zassert_equal(0x0C, bq769x2_emul_get_data_mem(bms_ic_emul, BQ769X2_SET_FET_PCHG_STOP_V + 1));
+}
 
 static const float shunt_res_mohm = DT_PROP(DT_ALIAS(bms_ic), shunt_resistor_uohm) / 1000.0F;
 

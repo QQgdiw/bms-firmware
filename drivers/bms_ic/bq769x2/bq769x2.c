@@ -537,10 +537,17 @@ static int bq769x2_init_config(const struct device *dev)
     /* Set ideal diode threshold to 500 mA (default was 50 mA) */
     err |= bq769x2_datamem_write_i2(dev, BQ769X2_SET_PROT_BODY_DIODE_TH, 500);
 
+    uint8_t fet_options = BIT(3) | BIT(2); /* FET_CTRL_EN | HOST_FET_EN */
+    if (config->auto_pdsg) {
+        fet_options |= BIT(4);
+    }
+    if (!config->parallel_fets) {
+        fet_options |= BIT(0);
+    }
+    err |= bq769x2_datamem_write_u1(dev, BQ769X2_SET_FET_OPTIONS, fet_options);
+
     if (config->auto_pdsg) {
         /* Enable automatic pre-discharge before switching on DSG FETs */
-        err |= bq769x2_datamem_write_u1(dev, BQ769X2_SET_FET_OPTIONS, 0x1D);
-
         /*
          * PDSG timeout in 10 ms units (TRM SLUUBY2B §13.3.6.5, max 2550 ms). A value
          * of 0 disables the timeout (voltage-only exit) — unsafe on boards with
@@ -558,10 +565,6 @@ static int bq769x2_init_config(const struct device *dev)
             stop_dv_10mv = UINT8_MAX;
         }
         err |= bq769x2_datamem_write_u1(dev, BQ769X2_SET_FET_PDSG_STOP_DV, (uint8_t)stop_dv_10mv);
-    }
-    else {
-        /* Disable automatic pre-discharge before switching on DSG FETs */
-        err |= bq769x2_datamem_write_u1(dev, BQ769X2_SET_FET_OPTIONS, 0x0D);
     }
 
     /* Configure multi-function pins (e.g. thermistor inputs) */
@@ -623,7 +626,16 @@ static int bms_ic_bq769x2_configure(const struct device *dev, struct bms_ic_conf
     }
 
     if (flags & BMS_IC_CONF_VOLTAGE_REGS) {
+        if (ic_conf->pchg_start_voltage < 0.0F ||
+            ic_conf->pchg_stop_voltage < ic_conf->pchg_start_voltage ||
+            ic_conf->pchg_stop_voltage > 32.767F) {
+            return -EINVAL;
+        }
         err |= bq769x2_configure_voltage_regs(dev, ic_conf);
+        err |= bq769x2_datamem_write_i2(dev, BQ769X2_SET_FET_PCHG_START_V,
+                                        (int16_t)lroundf(ic_conf->pchg_start_voltage * 1000.0F));
+        err |= bq769x2_datamem_write_i2(dev, BQ769X2_SET_FET_PCHG_STOP_V,
+                                        (int16_t)lroundf(ic_conf->pchg_stop_voltage * 1000.0F));
         actual_flags |= BMS_IC_CONF_VOLTAGE_REGS;
     }
 
@@ -1040,6 +1052,7 @@ static const struct bms_ic_driver_api bq769x2_driver_api = {
         .shunt_temp_pin = DT_INST_PROP_OR(index, shunt_temp_pin, UINT8_MAX),               \
         .crc_enabled = DT_INST_PROP(index, crc_enabled),                                   \
         .auto_pdsg = DT_INST_PROP(index, auto_pdsg),                                       \
+        .parallel_fets = DT_INST_PROP_OR(index, parallel_fets, false),                     \
         .pdsg_timeout_ms = DT_INST_PROP(index, pdsg_timeout_ms),                           \
         .pdsg_stop_delta_mv = DT_INST_PROP(index, pdsg_stop_delta_mv),                     \
         .reg0_config = DT_INST_PROP(index, reg0_config),                                   \

@@ -78,6 +78,10 @@ struct bms_ic_conf
     float cell_uv_reset;
     /** Cell under-voltage delay (ms) */
     uint32_t cell_uv_delay_ms;
+    /** Minimum cell voltage below which automatic PCHG is used (V). */
+    float pchg_start_voltage;
+    /** Minimum cell voltage at which automatic PCHG hands over to CHG (V). */
+    float pchg_stop_voltage;
 
 #ifdef CONFIG_BMS_IC_CURRENT_MONITORING
     /* Current limits */

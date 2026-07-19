@@ -31,6 +31,8 @@
 };
 
 &bq76952 {
+	parallel-fets;
+	auto-pdsg;
 	dfetoff-pin-config = <0x07>;
 	shunt-temp-pin = <BQ769X2_PIN_DFETOFF>;
 	shunt-resistor-uohm = <200>;
