@@ -13,6 +13,7 @@
 - Task 2 verifier 真实通过：`state/logs/zephyr-env-final-verification.log`；`west topdir`、Python 3.12.3、west 1.5.0、CMake 3.28.3、Ninja 1.11.1、Git 2.43.0、`bms_c1` board discovery 均有输出。`findmnt` 额外确认目标挂载类型为 ext4，避免仅凭 `stat` 的 ext2/ext3 兼容名称。
 - Task 3 基线证据：`baseline-build.log` 中 normal/sysbuild 均 `EXIT_CODE=0`；`baseline-twister.log` 报告 4/4 configurations、51/51 test cases passed、0 failed/errored。首次构建因缺少 ESP HAL blob 失败，按 Zephyr 明确提示执行 `west blobs fetch hal_espressif` 后重建通过。
 - Task 3 复审修复：构建 wrapper 对 workspace/build 做 canonical + `findmnt ext4` 校验，拒绝不安全 build name、`/mnt` 路径和 symlink 逃逸；负向证据见 `task3-final-negative-*.log`，强化后构建见 `task3-final-build-hardening.log`。
+- Core Task 1 证据：`333c536` 注册 `bms_c1@0.4.2`；v0.4.2 构建、DTS/Kconfig contract、v0.4/v0.3 回归均通过。CAN always-on 通过禁用 GPIO PHY driver、保留 `twai.phys` 元数据表达，不复用 GPIO10。
 - WSL Git 无法读取 Windows worktree 的 `.git` 文件，因此 review package 用同一提交范围的 Windows Git 生成；源码 Git 状态和提交仍由 Windows Git 验证。
 
 ## 2026-07-19：实施隔离
