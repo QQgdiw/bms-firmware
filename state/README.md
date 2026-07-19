@@ -10,6 +10,7 @@
 - 上游：`https://github.com/LibreSolar/bms-firmware.git`
 - 初始 HEAD：`654aabb4fb5ea7f015d1c41a9913800a018bb2d3`
 - 开发分支：`feat/bms-c1-v0.4.2-adaptation`
+- 实施方式：仓库内 `.worktrees/` 隔离 worktree，顺序式子代理开发
 - 目标 MCU：ESP32-C3-MINI-1-N4
 - 默认调试接口：GPIO18/19 原生 USB Serial/JTAG
 - 构建策略：源码在 E 盘，west 工作区和构建产物在 WSL ext4

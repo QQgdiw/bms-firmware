@@ -17,6 +17,7 @@ eeprom.bin
 *~
 
 # others
+.worktrees/
 .clang_complete
 .gcc-flags.json
 .pio
