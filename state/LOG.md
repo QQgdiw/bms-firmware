@@ -1,5 +1,13 @@
 # 项目排障与决策日志
 
+## 2026-07-19：环境 Task 1 验收
+
+- 真实 bootstrap 日志：`state/logs/zephyr-bootstrap.log`；guard 与验证日志分别为 `environment-task-1-guard-green.log`、`environment-task-1-verify.log`。
+- Ubuntu 24.04 使用 `libmagic1t64`，而不是可安装的 `libmagic1`；bootstrap 先检测已安装替代包，避免无密码 sudo 误失败。
+- 不得以 root 身份运行完整 bootstrap：系统包缺失分支使用 `sudo -n`，环境创建必须由普通用户执行，否则 west/venv/SDK 会变成 root 所有。
+- west `init -l` 会解析 E 盘 symlink 的真实路径并把 `.west` 放到 Windows worktree 父目录。修复为把 `west.yml` 复制到 ext4 的 `manifest/`，在 ext4 中 `west init -l manifest`，源码仍通过 `bms-firmware` symlink 保持在 E 盘。
+- 验收结果：`west topdir=/home/crocodile/workspaces/bms-firmware`；`.west`、`.venv`、`zephyr`、`zephyr-sdk` 的 `stat -f` 均为 `ext2/ext3`，所有权为 `crocodile:crocodile`；源码 symlink 类型为 `v9fs`。
+
 ## 2026-07-19：实施隔离
 
 - 用户选择顺序式子代理开发，并明确授权在固件仓库 `.worktrees/` 下创建隔离 worktree。

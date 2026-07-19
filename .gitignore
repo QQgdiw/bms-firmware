@@ -6,6 +6,10 @@
 build
 twister-out*
 
+# Build trees must live in WSL ext4, never in this repository.
+/build/
+/state/logs/*.log
+
 # native_sim EEPROM file
 eeprom.bin
 

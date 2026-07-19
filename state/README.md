@@ -14,6 +14,8 @@
 - 目标 MCU：ESP32-C3-MINI-1-N4
 - 默认调试接口：GPIO18/19 原生 USB Serial/JTAG
 - 构建策略：源码在 E 盘，west 工作区和构建产物在 WSL ext4
+- 已验收环境：`/home/crocodile/workspaces/bms-firmware`，west 1.5.0，Zephyr v4.4-branch，Zephyr SDK 安装完成
+- WSL 中的 `bms-firmware` symlink 指向当前 E 盘隔离 worktree；`.west`、`.venv`、Zephyr、modules、SDK 均留在 ext4
 
 ## 设计入口
 

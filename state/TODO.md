@@ -17,7 +17,7 @@
 ## 实施阶段
 
 - [x] 创建隔离 worktree 并确认干净 Git 基线、Ubuntu WSL 2。
-- [ ] 部署并验收 WSL west/Zephyr 环境。
+- [x] 部署并验收 WSL west/Zephyr 环境（ext4 bootstrap、west update、Python requirements、SDK）。
 - [ ] 构建上游 bms_c1@0.4.0 基线。
 - [ ] 实现并构建 bms_c1@0.4.2。
 - [ ] 适配 BQ76952、功率路径、显示和触摸。
