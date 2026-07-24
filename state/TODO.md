@@ -22,6 +22,7 @@
 - [x] 复现 normal/sysbuild 上游基线构建并运行 Twister integration（4/4 配置、51/51 cases）。
 - [x] 注册 v0.4.2 board revision 并完成 overlay/DTS/Kconfig contract 与旧 revision 回归。
 - [x] 构建上游 bms_c1@0.4.0 基线。
+- [x] 修复 BMS-C1 sysbuild MCUboot/App 地址重叠，并完成 v0.4/v0.4.2 离线构建布局回归。
 - [ ] 实现并构建 bms_c1@0.4.2。
 - [ ] 适配 BQ76952、功率路径、显示和触摸。
   - [x] 适配 BQ76952 并联 FET、PCHG/PDSG 配置与 PCHG 阈值校验。

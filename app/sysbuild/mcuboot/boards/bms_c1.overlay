@@ -11,5 +11,6 @@
                  * See: https://github.com/LibreSolar/bms-firmware/pull/78
                  */
                 zephyr,console = &uart0;
+                zephyr,code-partition = &boot_partition;
         };
 };

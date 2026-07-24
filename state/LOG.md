@@ -48,3 +48,12 @@
 - Adafruit `INITR_MINI160x80` 在 commit `62112b90...` 使用 colstart 24、rowstart 0；插件变体为 26、1。两者只能作为试验 profile，最终 offset 由实物四边边框测试决定。
 
 - 2026-07-19：新增根目录 GUIDE.md，记录源码树、关键文件、WSL ext4 构建路径、普通/sysbuild 产物、west 烧录、USB 串口、ESP USB-JTAG/OpenOCD 调试和常见故障排查。
+
+## 2026-07-24：Sysbuild 首次实物烧录地址冲突
+
+- 实物日志显示 MCUboot 与 App 均写入 `0x10000`；App 的第二次擦除覆盖了刚写入的 MCUboot。两次 `Hash of data verified` 只能证明各次写入正确，不能证明多镜像布局正确。
+- 根因是公共 `bms_c1.dts` 的 `zephyr,code-partition = &slot0_partition` 被 MCUboot 子镜像继承；MCUboot 专属 overlay 原先只覆盖 console，没有选择 `boot_partition`。
+- 红灯证据 `state/logs/sysbuild-layout-red.log` 明确失败于 MCUboot code partition。修复后 MCUboot runner 使用 `zephyr.bin@0x0`，App runner 使用 `zephyr.signed.bin@0x10000`。
+- `state/logs/sysbuild-layout-rebuild.log` 记录 v0.4.2 sysbuild 重建成功，`sysbuild-layout-green.log` 记录布局检查通过；`sysbuild-layout-v040-regression.log` 记录 v0.4 sysbuild 回归通过。
+- 生成 `.config` 证实 MCUboot 的 `CONFIG_SERIAL`、`CONFIG_CONSOLE` 和 `CONFIG_BOOT_BANNER` 均关闭；修复后不应期待 MCUboot 串口 banner，实物验证目标是 App 的 USB console。
+- 本轮只完成离线构建验证；按用户要求未访问 `/dev/ttyACM0`、未执行 `west flash`、未擦除 Flash，因此尚未宣称实物启动恢复。

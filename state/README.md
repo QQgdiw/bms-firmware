@@ -20,6 +20,7 @@
 - 构建 wrapper：`scripts/wsl/build-bms.sh`；构建名只允许安全字符，canonical build root 与 `findmnt` ext4 校验防止路径穿越或 symlink 逃逸。
 - Core Task 1 已注册 `bms_c1@0.4.2`；生成 DTS/Kconfig contract 与 v0.3/v0.4 回归均通过。
 - Core Task 2 已适配并联 FET 与 PCHG 阈值：v0.4.2 使用 `FET Options=0x1C`，旧板保持 `0x1D`；非法/非有限阈值在进入 CONFIG_UPDATE 前返回 `-EINVAL`。
+- Sysbuild 正确布局为 MCUboot `boot_partition@0x0`、App `slot0_partition@0x10000`；烧录前用 `scripts/wsl/check-bms-c1-v042-sysbuild.sh` 检查生成 DTS 与 runners。
 
 ## 设计入口
 

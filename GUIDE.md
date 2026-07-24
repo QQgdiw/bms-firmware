@@ -209,6 +209,24 @@ build/bms-c1-v0.4.2-sysbuild/
     └── zephyr.bin
 ```
 
+正确的 sysbuild 烧录布局必须为：
+
+| 镜像 | code partition | runner 使用的文件 | 烧录地址 |
+|---|---|---|---:|
+| MCUboot | `boot_partition` | `mcuboot/zephyr/zephyr.bin` | `0x000000` |
+| App | `slot0_partition` | `app/zephyr/zephyr.signed.bin` | `0x010000` |
+
+构建后、烧录前运行布局检查：
+
+```bash
+bash bms-firmware/scripts/wsl/check-bms-c1-v042-sysbuild.sh \
+  build/bms-c1-v0.4.2-sysbuild
+```
+
+只有输出 `MCUboot@0x0, app@0x10000` 才能继续烧录。如果两者都是 `0x10000`，App 会在第二次写入时擦除并覆盖 MCUboot。
+
+当前 MCUboot 配置关闭了 `CONFIG_SERIAL`、`CONFIG_CONSOLE` 和 `CONFIG_BOOT_BANNER`，所以 MCUboot 阶段没有串口启动日志属于预期行为。地址修复后的可观察成功标准是 MCUboot 跳转后出现 App 的 USB console，而不是必须看到 MCUboot banner。
+
 中间文件还包括 `CMakeCache.txt`、`build.ninja`、生成的 DTS、Kconfig 和 `runners.yaml`。不要手工删除单个生成文件；需要干净重建时重新运行构建脚本，脚本会使用 `--pristine=always`。
 
 ## 6. 如何使用构建产物
@@ -360,6 +378,19 @@ grep -E 'BOARD|BOARD_REVISION|CONF_FILE|DTS' \
   build/<name>/zephyr/.config \
   build/<name>/zephyr/include/generated/zephyr/devicetree_generated.h
 ```
+
+### Sysbuild 烧录后完全没有启动日志
+
+首先检查两个子镜像的生成地址，不要立即重复烧录：
+
+```bash
+bash bms-firmware/scripts/wsl/check-bms-c1-v042-sysbuild.sh \
+  build/bms-c1-v0.4.2-sysbuild
+```
+
+MCUboot 子镜像必须通过 `app/sysbuild/mcuboot/boards/bms_c1.overlay` 将 `zephyr,code-partition` 指向 `boot_partition`。App 必须继续指向 `slot0_partition`。如果两份 `runners.yaml` 都是 `--flash-address=0x10000`，后写入的 App 已覆盖 MCUboot，不能以 `Hash of data verified` 判断整套 sysbuild 布局正确。
+
+此外，当前 MCUboot 配置明确关闭 console 和 boot banner，因此重新烧录后应检查 App 的 USB console，不应等待 MCUboot 自身输出。
 
 ### PCHG/BQ76952 配置异常
 
