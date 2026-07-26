@@ -1,0 +1,55 @@
+{
+  "captured_at": "2026-07-26T18:00:14+08:00",
+  "sources": [
+    {
+      "name": "BQ76952 Technical Reference Manual HTML",
+      "manufacturer": "Texas Instruments",
+      "url": "https://www.ti.com/document-viewer/lit/html/SLUUBY2B",
+      "local_file": "state/evidence/BQ76952-TRM-SLUUBY2B.html",
+      "size_bytes": 340215,
+      "sha256": "369f3d00014d72b7d45a4392c5d319e6ffbb845dbd929a02f844631314f029e0",
+      "retrieved_at": "2026-07-26T17:16:48+08:00",
+      "page_or_section": [
+        "viewer page 261 / section 13.3.2.9 CFETOFF Pin Config",
+        "viewer page 264 / section 13.3.2.12 TS1 Config",
+        "viewer page 267 / section 13.3.2.15 HDQ Pin Config",
+        "viewer page 269 / section 13.3.2.17 DDSG Pin Config",
+        "viewer page 416 / section 13.6.14 OTF"
+      ],
+      "verified_parameters": [
+        "measurement type 01 participates in cell temperature protections",
+        "measurement type 10 is reported but not used for protections",
+        "measurement type 11 participates in FET temperature protection",
+        "CFETOFF, HDQ and DDSG support ADC Input or Thermistor mode"
+      ]
+    },
+    {
+      "name": "IPT012N08N5 Data Sheet",
+      "manufacturer": "Infineon",
+      "url": "https://www.infineon.com/assets/row/public/documents/24/49/infineon-ipt012n08n5-datasheet-en.pdf",
+      "product_url": "https://www.infineon.com/part/IPT012N08N5",
+      "local_file": "state/evidence/IPT012N08N5.pdf",
+      "size_bytes": 1186263,
+      "sha256": "532a0c79d0319e5f95276cfb9e856666e0751098846a9b76b53993255719a75e",
+      "retrieved_at": "2026-07-26T18:00:14+08:00",
+      "page_or_section": [
+        "official product page parametrics",
+        "data sheet maximum ratings"
+      ],
+      "verified_parameters": [
+        "operating temperature range -55 degC to 175 degC",
+        "RthJC max 0.4 K/W"
+      ]
+    },
+    {
+      "name": "External NTC specification",
+      "source": "user-confirmed hardware requirement",
+      "captured_at": "2026-07-26T18:00:00+08:00",
+      "verified_parameters": [
+        "nominal resistance 10 kohm at 25 degC",
+        "B value 3435 K"
+      ],
+      "applicability": "TEMP1, TEMP2, TEMP_HDQ, TEMP_CFETOFF and schematic TEMP_DCHG / physical DDSG"
+    }
+  ]
+}

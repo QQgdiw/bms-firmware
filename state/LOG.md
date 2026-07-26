@@ -57,3 +57,12 @@
 - `state/logs/sysbuild-layout-rebuild.log` 记录 v0.4.2 sysbuild 重建成功，`sysbuild-layout-green.log` 记录布局检查通过；`sysbuild-layout-v040-regression.log` 记录 v0.4 sysbuild 回归通过。
 - 生成 `.config` 证实 MCUboot 的 `CONFIG_SERIAL`、`CONFIG_CONSOLE` 和 `CONFIG_BOOT_BANNER` 均关闭；修复后不应期待 MCUboot 串口 banner，实物验证目标是 App 的 USB console。
 - 本轮只完成离线构建验证；按用户要求未访问 `/dev/ttyACM0`、未执行 `west flash`、未擦除 Flash，因此尚未宣称实物启动恢复。
+
+## 2026-07-26：温度监测与硬保护设计
+
+- TI TRM 的复用引脚配置确认：测量类型 `01` 参与电芯温度保护，`10` 只报告而不参与保护，`11` 参与 FET 温度保护；CFETOFF、HDQ 和 DDSG 均支持 ADC/热敏电阻模式。
+- 用户确认五路外接探头均为 10 kΩ、B3435 K，并批准将 TS1、TS3、HDQ、CFETOFF、DDSG 配置为 `0x0B`，采用逐路自动识别、45°C 软件报警和断线锁存报警，不直接关闭放电。
+- 原理图 `TEMP_DCHG` 实际连接 DDSG；固件必须按物理引脚配置并保留误命名说明。
+- 用户批准将 DCHG 和 DFETOFF 配置为 `0x0F`，共用 BQ76952 OTF：100°C、2 秒触发，80°C 硬件恢复；应用层继续锁存关断，冷却且低电流后人工清除。
+- 当前 `BMS_ERR_FET_OVERTEMP` 已由驱动读取，但未包含在充、放电禁止掩码中；实施必须补齐并测试。
+- 设计规格：`docs/superpowers/specs/2026-07-26-bms-c1-v0.4.2-temperature-protection-design.md`。

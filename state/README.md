@@ -21,10 +21,12 @@
 - Core Task 1 已注册 `bms_c1@0.4.2`；生成 DTS/Kconfig contract 与 v0.3/v0.4 回归均通过。
 - Core Task 2 已适配并联 FET 与 PCHG 阈值：v0.4.2 使用 `FET Options=0x1C`，旧板保持 `0x1D`；非法/非有限阈值在进入 CONFIG_UPDATE 前返回 `-EINVAL`。
 - Sysbuild 正确布局为 MCUboot `boot_partition@0x0`、App `slot0_partition@0x10000`；烧录前用 `scripts/wsl/check-bms-c1-v042-sysbuild.sh` 检查生成 DTS 与 runners。
+- 温度方案已批准：五路可选外接 10 kΩ/B3435 NTC 使用 `0x0B` 自动识别并仅向飞控报警；DCHG/DFETOFF 板载 NTC 使用共享 OTF 硬保护，默认 100°C/2 s 触发、80°C 恢复，应用层保持人工清除锁存。
 
 ## 设计入口
 
 - `docs/superpowers/specs/2026-07-18-bms-c1-v0.4.2-firmware-adaptation-design.md`
+- `docs/superpowers/specs/2026-07-26-bms-c1-v0.4.2-temperature-protection-design.md`
 - `docs/superpowers/plans/2026-07-18-zephyr-wsl-environment-implementation.md`
 - `docs/superpowers/plans/2026-07-18-bms-c1-v0.4.2-core-implementation.md`
 - `docs/superpowers/plans/2026-07-18-bms-c1-v0.4.2-display-bring-up-implementation.md`
