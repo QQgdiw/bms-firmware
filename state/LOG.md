@@ -66,3 +66,4 @@
 - 用户批准将 DCHG 和 DFETOFF 配置为 `0x0F`，共用 BQ76952 OTF：100°C、2 秒触发，80°C 硬件恢复；应用层继续锁存关断，冷却且低电流后人工清除。
 - 当前 `BMS_ERR_FET_OVERTEMP` 已由驱动读取，但未包含在充、放电禁止掩码中；实施必须补齐并测试。
 - 设计规格：`docs/superpowers/specs/2026-07-26-bms-c1-v0.4.2-temperature-protection-design.md`。
+- 用户已复核书面规格；详细实施计划拆分为板级 DTS、BQ OTF、纯状态机、BMS 热锁存、ThingSet/NVM、启动失败关断、全量构建与低功率验收七个任务。

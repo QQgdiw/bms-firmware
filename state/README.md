@@ -27,6 +27,7 @@
 
 - `docs/superpowers/specs/2026-07-18-bms-c1-v0.4.2-firmware-adaptation-design.md`
 - `docs/superpowers/specs/2026-07-26-bms-c1-v0.4.2-temperature-protection-design.md`
+- `docs/superpowers/plans/2026-07-26-bms-c1-v0.4.2-temperature-protection-implementation.md`
 - `docs/superpowers/plans/2026-07-18-zephyr-wsl-environment-implementation.md`
 - `docs/superpowers/plans/2026-07-18-bms-c1-v0.4.2-core-implementation.md`
 - `docs/superpowers/plans/2026-07-18-bms-c1-v0.4.2-display-bring-up-implementation.md`
