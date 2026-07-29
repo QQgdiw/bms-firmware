@@ -44,6 +44,16 @@ static float new_capacity = 0;
 static uint16_t temp_config_schema_version;
 static uint32_t effective_error_flags;
 static bool thermal_shutdown_latched;
+static uint32_t thermal_clear_request_id;
+static bool thermal_clear_pending;
+static uint32_t thermal_clear_completed_id;
+static int32_t thermal_clear_result;
+static int32_t thermal_clear_rejection;
+static uint32_t shutdown_request_id;
+static bool shutdown_pending;
+static uint32_t shutdown_completed_id;
+static int32_t shutdown_result;
+static int32_t shutdown_rejection;
 
 struct temperature_config_snapshot {
     struct bms_temp_monitor_config monitor_config;
@@ -237,8 +247,8 @@ THINGSET_ADD_ITEM_STRING(APP_ID_DEVICE, APP_ID_DEVICE_HW_VER, "cHardwareVersion"
 THINGSET_ADD_ITEM_STRING(APP_ID_DEVICE, APP_ID_DEVICE_FW_VER, "cFirmwareVersion", firmware_version,
                          sizeof(firmware_version), THINGSET_ANY_R, 0);
 
-THINGSET_ADD_FN_VOID(APP_ID_DEVICE, APP_ID_DEVICE_SHUTDOWN, "xShutdown", &shutdown,
-                     THINGSET_ANY_RW);
+THINGSET_ADD_FN_INT32(APP_ID_DEVICE, APP_ID_DEVICE_SHUTDOWN, "xShutdown", &shutdown,
+                      THINGSET_ANY_RW);
 
 THINGSET_ADD_FN_VOID(APP_ID_DEVICE, APP_ID_DEVICE_RESET, "xReset", &reset_device, THINGSET_ANY_RW);
 
@@ -489,6 +499,46 @@ THINGSET_ADD_ITEM_UINT32(APP_ID_MEAS, APP_ID_MEAS_EFFECTIVE_ERRORS, "rEffectiveE
 THINGSET_ADD_ITEM_BOOL(APP_ID_MEAS, APP_ID_MEAS_THERMAL_LATCH, "rThermalShutdownLatched",
                        &thermal_shutdown_latched, THINGSET_ANY_R, TS_SUBSET_LIVE);
 
+THINGSET_ADD_ITEM_UINT32(APP_ID_MEAS, APP_ID_MEAS_THERMAL_CLEAR_REQUEST,
+                         "rThermalClearRequestId", &thermal_clear_request_id,
+                         THINGSET_ANY_R, TS_SUBSET_LIVE);
+
+THINGSET_ADD_ITEM_BOOL(APP_ID_MEAS, APP_ID_MEAS_THERMAL_CLEAR_PENDING,
+                       "rThermalClearPending", &thermal_clear_pending,
+                       THINGSET_ANY_R, TS_SUBSET_LIVE);
+
+THINGSET_ADD_ITEM_UINT32(APP_ID_MEAS, APP_ID_MEAS_THERMAL_CLEAR_COMPLETED,
+                         "rThermalClearCompletedId", &thermal_clear_completed_id,
+                         THINGSET_ANY_R, TS_SUBSET_LIVE);
+
+THINGSET_ADD_ITEM_INT32(APP_ID_MEAS, APP_ID_MEAS_THERMAL_CLEAR_RESULT,
+                        "rThermalClearResult", &thermal_clear_result,
+                        THINGSET_ANY_R, TS_SUBSET_LIVE);
+
+THINGSET_ADD_ITEM_INT32(APP_ID_MEAS, APP_ID_MEAS_THERMAL_CLEAR_REJECTION,
+                        "rThermalClearRejection", &thermal_clear_rejection,
+                        THINGSET_ANY_R, TS_SUBSET_LIVE);
+
+THINGSET_ADD_ITEM_UINT32(APP_ID_MEAS, APP_ID_MEAS_SHUTDOWN_REQUEST,
+                         "rShutdownRequestId", &shutdown_request_id,
+                         THINGSET_ANY_R, TS_SUBSET_LIVE);
+
+THINGSET_ADD_ITEM_BOOL(APP_ID_MEAS, APP_ID_MEAS_SHUTDOWN_PENDING,
+                       "rShutdownPending", &shutdown_pending,
+                       THINGSET_ANY_R, TS_SUBSET_LIVE);
+
+THINGSET_ADD_ITEM_UINT32(APP_ID_MEAS, APP_ID_MEAS_SHUTDOWN_COMPLETED,
+                         "rShutdownCompletedId", &shutdown_completed_id,
+                         THINGSET_ANY_R, TS_SUBSET_LIVE);
+
+THINGSET_ADD_ITEM_INT32(APP_ID_MEAS, APP_ID_MEAS_SHUTDOWN_RESULT,
+                        "rShutdownResult", &shutdown_result,
+                        THINGSET_ANY_R, TS_SUBSET_LIVE);
+
+THINGSET_ADD_ITEM_INT32(APP_ID_MEAS, APP_ID_MEAS_SHUTDOWN_REJECTION,
+                        "rShutdownRejection", &shutdown_rejection,
+                        THINGSET_ANY_R, TS_SUBSET_LIVE);
+
 // INPUT DATA /////////////////////////////////////////////////////////////
 
 THINGSET_ADD_GROUP(TS_ID_ROOT, APP_ID_INPUT, "Input", THINGSET_NO_CALLBACK);
@@ -585,6 +635,26 @@ int data_objects_update_meas(enum thingset_callback_reason reason,
         thermal_shutdown_latched =
             (bms.latched_error_flags &
              (BMS_ERR_FET_OVERTEMP | BMS_ERR_TEMP_SENSOR_FAILURE)) != 0U;
+        thermal_clear_request_id =
+            (uint32_t)atomic_get(&bms.thermal_clear_command.request_id);
+        thermal_clear_pending =
+            atomic_get(&bms.thermal_clear_command.state) != BMS_ASYNC_COMMAND_IDLE;
+        thermal_clear_completed_id =
+            (uint32_t)atomic_get(&bms.thermal_clear_command.completed_id);
+        thermal_clear_result =
+            (int32_t)atomic_get(&bms.thermal_clear_command.result);
+        thermal_clear_rejection =
+            (int32_t)atomic_get(&bms.thermal_clear_command.rejection_reason);
+        shutdown_request_id =
+            (uint32_t)atomic_get(&bms.shutdown_command.request_id);
+        shutdown_pending =
+            atomic_get(&bms.shutdown_command.state) != BMS_ASYNC_COMMAND_IDLE;
+        shutdown_completed_id =
+            (uint32_t)atomic_get(&bms.shutdown_command.completed_id);
+        shutdown_result =
+            (int32_t)atomic_get(&bms.shutdown_command.result);
+        shutdown_rejection =
+            (int32_t)atomic_get(&bms.shutdown_command.rejection_reason);
     }
 
     return 0;
@@ -690,9 +760,9 @@ void reset_device()
     sys_reboot(SYS_REBOOT_COLD);
 }
 
-void shutdown()
+int32_t shutdown()
 {
-    bms_ic_set_mode(bms.ic_dev, BMS_IC_MODE_OFF);
+    return bms_request_shutdown(&bms);
 }
 
 int32_t clear_thermal_shutdown()

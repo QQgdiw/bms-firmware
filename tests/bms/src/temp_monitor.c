@@ -520,7 +520,7 @@ ZTEST(temp_monitor, test_manual_clear_request_is_consumed_by_temperature_update)
     local.ic_data.current = 0.0F;
     local.latched_error_flags = BMS_ERR_FET_OVERTEMP;
 
-    zassert_equal(0, bms_request_thermal_shutdown_clear(&local));
+    zassert_equal(1, bms_request_thermal_shutdown_clear(&local));
     zassert_true(local.latched_error_flags & BMS_ERR_FET_OVERTEMP);
 
     bms_temperature_update(&local, true, 30000U);
@@ -541,7 +541,7 @@ ZTEST(temp_monitor, test_failed_manual_clear_request_is_consumed_once)
     local.ic_data.current = 2.0F;
     local.latched_error_flags = BMS_ERR_FET_OVERTEMP;
 
-    zassert_equal(0, bms_request_thermal_shutdown_clear(&local));
+    zassert_equal(1, bms_request_thermal_shutdown_clear(&local));
     bms_temperature_update(&local, true, 30000U);
     zassert_true(local.latched_error_flags & BMS_ERR_FET_OVERTEMP);
 

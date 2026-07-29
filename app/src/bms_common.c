@@ -46,6 +46,58 @@ static const float soc_default[NUM_OCV_POINTS] = {
 float ocv_points[NUM_OCV_POINTS] = { 0 };
 float soc_points[NUM_OCV_POINTS] = { 0 };
 
+static void async_command_init(struct bms_async_command_status *command)
+{
+    atomic_set(&command->state, BMS_ASYNC_COMMAND_IDLE);
+    atomic_clear(&command->request_id);
+    atomic_clear(&command->completed_id);
+    atomic_set(&command->result, -ENODATA);
+    atomic_clear(&command->rejection_reason);
+}
+
+static int32_t async_command_request(struct bms_async_command_status *command)
+{
+    atomic_val_t current_id;
+    atomic_val_t next_id;
+
+    if (!atomic_cas(&command->state, BMS_ASYNC_COMMAND_IDLE,
+                    BMS_ASYNC_COMMAND_SUBMITTING)) {
+        atomic_set(&command->rejection_reason, -EBUSY);
+        return -EBUSY;
+    }
+
+    current_id = atomic_get(&command->request_id);
+    next_id = current_id <= 0 || current_id >= INT32_MAX ? 1 : current_id + 1;
+    atomic_set(&command->request_id, next_id);
+    atomic_set(&command->result, -EINPROGRESS);
+    atomic_clear(&command->rejection_reason);
+    atomic_set(&command->state, BMS_ASYNC_COMMAND_PENDING);
+
+    return (int32_t)next_id;
+}
+
+static bool async_command_begin(struct bms_async_command_status *command,
+                                uint32_t *request_id)
+{
+    if (!atomic_cas(&command->state, BMS_ASYNC_COMMAND_PENDING,
+                    BMS_ASYNC_COMMAND_EXECUTING)) {
+        return false;
+    }
+
+    *request_id = (uint32_t)atomic_get(&command->request_id);
+    return true;
+}
+
+static void async_command_complete(struct bms_async_command_status *command,
+                                   uint32_t request_id, int result,
+                                   int rejection_reason)
+{
+    atomic_set(&command->result, result);
+    atomic_set(&command->rejection_reason, rejection_reason);
+    atomic_set(&command->completed_id, (atomic_val_t)request_id);
+    atomic_set(&command->state, BMS_ASYNC_COMMAND_IDLE);
+}
+
 void bms_init_runtime(struct bms_context *bms)
 {
     bms_temp_monitor_init(&bms->temp_monitor);
@@ -58,7 +110,8 @@ void bms_init_runtime(struct bms_context *bms)
     bms->has_complete_snapshot = false;
     bms->soc_initialized = false;
     bms->consecutive_acquisition_failures = 0U;
-    atomic_clear(&bms->thermal_clear_requested);
+    async_command_init(&bms->thermal_clear_command);
+    async_command_init(&bms->shutdown_command);
 }
 
 void bms_init_config(struct bms_context *bms, enum bms_cell_type type, float nominal_capacity_Ah)
@@ -297,6 +350,19 @@ int bms_fail_closed(struct bms_context *bms, uint32_t error_flag, int fault_errn
     return bms_shutdown(bms);
 }
 
+static void process_shutdown_command(struct bms_context *bms)
+{
+    uint32_t request_id;
+    int result;
+
+    if (!async_command_begin(&bms->shutdown_command, &request_id)) {
+        return;
+    }
+
+    result = bms_shutdown(bms);
+    async_command_complete(&bms->shutdown_command, request_id, result, 0);
+}
+
 int bms_process_measurement_cycle(struct bms_context *bms, int acquisition_result,
                                   uint32_t elapsed_ms)
 {
@@ -306,6 +372,7 @@ int bms_process_measurement_cycle(struct bms_context *bms, int acquisition_resul
         return -EINVAL;
     }
 
+    process_shutdown_command(bms);
     bms_temperature_update(bms, acquisition_result == 0, elapsed_ms);
 
     if (bms->latched_error_flags & BMS_ERR_COMMUNICATION_FAILURE) {
@@ -448,8 +515,13 @@ void bms_temperature_update(struct bms_context *bms, bool temperatures_fresh,
         bms->thermal_recovery_ms = 0U;
     }
 
-    if (atomic_cas(&bms->thermal_clear_requested, 1, 0)) {
-        (void)bms_clear_thermal_shutdown(bms);
+    uint32_t request_id;
+    if (async_command_begin(&bms->thermal_clear_command, &request_id)) {
+        int result = bms_clear_thermal_shutdown(bms);
+        int rejection_reason = result == -EBUSY ? result : 0;
+
+        async_command_complete(&bms->thermal_clear_command, request_id, result,
+                               rejection_reason);
     }
 }
 
@@ -471,14 +543,22 @@ int bms_clear_thermal_shutdown(struct bms_context *bms)
     return 0;
 }
 
-int bms_request_thermal_shutdown_clear(struct bms_context *bms)
+int32_t bms_request_thermal_shutdown_clear(struct bms_context *bms)
 {
     if (bms == NULL) {
         return -EINVAL;
     }
 
-    atomic_set(&bms->thermal_clear_requested, 1);
-    return 0;
+    return async_command_request(&bms->thermal_clear_command);
+}
+
+int32_t bms_request_shutdown(struct bms_context *bms)
+{
+    if (bms == NULL) {
+        return -EINVAL;
+    }
+
+    return async_command_request(&bms->shutdown_command);
 }
 
 int bms_validate_temperature_config(const struct bms_context *bms)

@@ -43,6 +43,29 @@ enum bms_state
 };
 
 /**
+ * Internal lifecycle of a serialized asynchronous safety command.
+ */
+enum bms_async_command_state
+{
+    BMS_ASYNC_COMMAND_IDLE,
+    BMS_ASYNC_COMMAND_SUBMITTING,
+    BMS_ASYNC_COMMAND_PENDING,
+    BMS_ASYNC_COMMAND_EXECUTING,
+};
+
+/**
+ * Correlatable request and completion telemetry for an asynchronous safety command.
+ */
+struct bms_async_command_status
+{
+    atomic_t state;
+    atomic_t request_id;
+    atomic_t completed_id;
+    atomic_t result;
+    atomic_t rejection_reason;
+};
+
+/**
  * Battery cell types
  */
 enum bms_cell_type
@@ -104,8 +127,10 @@ struct bms_context
     uint32_t thermal_recovery_ms;
     /** Freshness of the on-board temperature values used for thermal recovery. */
     bool temperatures_fresh;
-    /** Cross-thread request consumed only by the temperature update boundary. */
-    atomic_t thermal_clear_requested;
+    /** Thermal-clear request serialized at the temperature update boundary. */
+    struct bms_async_command_status thermal_clear_command;
+    /** User shutdown request serialized by the main-loop measurement boundary. */
+    struct bms_async_command_status shutdown_command;
     /** Original errno that initiated the most recent fail-closed transition. */
     int32_t last_fault_errno;
     /** Result of the most recent checked power-path shutdown command. */
@@ -251,8 +276,17 @@ int bms_clear_thermal_shutdown(struct bms_context *bms);
  *
  * The request is consumed by bms_temperature_update(), after the latest BMS IC read has
  * completed in the main loop.
+ *
+ * @returns A positive request ID when accepted, or a negative errno when submission is rejected.
  */
-int bms_request_thermal_shutdown_clear(struct bms_context *bms);
+int32_t bms_request_thermal_shutdown_clear(struct bms_context *bms);
+
+/**
+ * Request a checked power-path shutdown from a concurrent command context.
+ *
+ * @returns A positive request ID when accepted, or a negative errno when submission is rejected.
+ */
+int32_t bms_request_shutdown(struct bms_context *bms);
 
 /**
  * Restore temperature settings added after the legacy NVM schema.

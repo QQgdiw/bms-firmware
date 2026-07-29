@@ -11,7 +11,11 @@
 #include <zephyr/ztest.h>
 
 #include <bms/bms.h>
+#include <zephyr/drivers/emul.h>
 #include <thingset/sdk.h>
+
+#include "bq769x2_emul.h"
+#include "bq769x2_registers.h"
 
 #include "../../../app/src/data_objects.h"
 
@@ -25,6 +29,8 @@ extern struct thingset_data_object obj_0x59;
 extern struct thingset_data_object obj_0x5A;
 extern struct thingset_data_object obj_0x5B;
 extern struct thingset_data_object obj_0x5C;
+
+static const struct emul *bms_ic_emul = EMUL_DT_GET(DT_ALIAS(bms_ic));
 
 static struct bms_ic_conf configure_inputs[2];
 static uint32_t configure_flags[2];
@@ -442,6 +448,118 @@ ZTEST(data_objects, test_cell_temperature_protocol_uses_runtime_thermistor_count
     bms.ic_data.used_thermistors = 5U;
     process_conf_map("?Meas [\"rCellTemps_degC\"]", response, sizeof(response));
     zassert_equal(0, strcmp(":85 [[11.0,22.0,33.0,44.0,55.0]]", response));
+}
+
+ZTEST(data_objects, test_clear_command_reports_accepted_pending_and_rejected_completion)
+{
+    char response[160];
+
+    prepare_transaction_test();
+    bms.latched_error_flags = BMS_ERR_FET_OVERTEMP;
+    bms.temperatures_fresh = false;
+
+    process_conf_map("!Input/xClearThermalShutdown", response, sizeof(response));
+    zassert_equal(0, strcmp(":84 1", response));
+
+    process_conf_map(
+        "?Meas [\"rThermalClearRequestId\",\"rThermalClearPending\","
+        "\"rThermalClearCompletedId\",\"rThermalClearResult\","
+        "\"rThermalClearRejection\"]",
+        response, sizeof(response));
+    zassert_equal(0, strcmp(":85 [1,true,0,-115,0]", response),
+                  "unexpected status response: %s", response);
+
+    bms_temperature_update(&bms, false, 0U);
+
+    process_conf_map(
+        "?Meas [\"rThermalClearRequestId\",\"rThermalClearPending\","
+        "\"rThermalClearCompletedId\",\"rThermalClearResult\","
+        "\"rThermalClearRejection\"]",
+        response, sizeof(response));
+    zassert_equal(0, strcmp(":85 [1,false,1,-16,-16]", response));
+    zassert_true(bms.latched_error_flags & BMS_ERR_FET_OVERTEMP);
+}
+
+ZTEST(data_objects, test_duplicate_clear_command_reports_submission_rejection)
+{
+    char response[160];
+
+    prepare_transaction_test();
+
+    process_conf_map("!Input/xClearThermalShutdown", response, sizeof(response));
+    zassert_equal(0, strcmp(":84 1", response));
+    process_conf_map("!Input/xClearThermalShutdown", response, sizeof(response));
+    zassert_equal(0, strcmp(":84 -16", response));
+
+    process_conf_map(
+        "?Meas [\"rThermalClearRequestId\",\"rThermalClearPending\","
+        "\"rThermalClearCompletedId\",\"rThermalClearResult\","
+        "\"rThermalClearRejection\"]",
+        response, sizeof(response));
+    zassert_equal(0, strcmp(":85 [1,true,0,-115,-16]", response),
+                  "unexpected status response: %s", response);
+}
+
+ZTEST(data_objects, test_shutdown_command_reports_checked_execution_success)
+{
+    char response[160];
+
+    prepare_transaction_test();
+    bms.state = BMS_STATE_NORMAL;
+    zassert_ok(bms_ic_set_switches(bms.ic_dev, BMS_SWITCH_CHG | BMS_SWITCH_DIS, true));
+
+    process_conf_map("!Device/xShutdown", response, sizeof(response));
+    zassert_equal(0, strcmp(":84 1", response));
+    zassert_false(bq769x2_emul_get_data_mem(bms_ic_emul, BQ769X2_SUBCMD_FET_CONTROL)
+                  & BIT(0));
+    zassert_false(bq769x2_emul_get_data_mem(bms_ic_emul, BQ769X2_SUBCMD_FET_CONTROL)
+                  & BIT(2));
+
+    process_conf_map(
+        "?Meas [\"rShutdownRequestId\",\"rShutdownPending\","
+        "\"rShutdownCompletedId\",\"rShutdownResult\",\"rShutdownRejection\"]",
+        response, sizeof(response));
+    zassert_equal(0, strcmp(":85 [1,true,0,-115,0]", response),
+                  "unexpected status response: %s", response);
+
+    zassert_ok(bms_process_measurement_cycle(&bms, 0, 0U));
+
+    process_conf_map(
+        "?Meas [\"rShutdownRequestId\",\"rShutdownPending\","
+        "\"rShutdownCompletedId\",\"rShutdownResult\",\"rShutdownRejection\"]",
+        response, sizeof(response));
+    zassert_equal(0, strcmp(":85 [1,false,1,0,0]", response));
+    zassert_equal(BMS_STATE_SHUTDOWN, bms.state);
+    zassert_true(bq769x2_emul_get_data_mem(bms_ic_emul, BQ769X2_SUBCMD_FET_CONTROL)
+                 & BIT(0));
+    zassert_true(bq769x2_emul_get_data_mem(bms_ic_emul, BQ769X2_SUBCMD_FET_CONTROL)
+                 & BIT(2));
+}
+
+ZTEST(data_objects, test_shutdown_command_reports_checked_execution_failure)
+{
+    int command_response_matches;
+    char response[160];
+
+    prepare_transaction_test();
+    bms.state = BMS_STATE_NORMAL;
+    zassert_ok(bms_ic_set_switches(bms.ic_dev, BMS_SWITCH_CHG | BMS_SWITCH_DIS, true));
+    bq769x2_emul_fail_data_mem_writes(bms_ic_emul, BQ769X2_SUBCMD_FET_CONTROL, 2U);
+
+    process_conf_map("!Device/xShutdown", response, sizeof(response));
+    command_response_matches = strcmp(":84 1", response);
+    (void)bms_process_measurement_cycle(&bms, 0, 0U);
+    bq769x2_emul_fail_data_mem_writes(bms_ic_emul, BQ769X2_SUBCMD_FET_CONTROL, 0U);
+
+    zassert_equal(0, command_response_matches);
+    process_conf_map(
+        "?Meas [\"rShutdownRequestId\",\"rShutdownPending\","
+        "\"rShutdownCompletedId\",\"rShutdownResult\",\"rShutdownRejection\"]",
+        response, sizeof(response));
+    zassert_equal(0, strcmp(":85 [1,false,1,-5,0]", response),
+                  "unexpected status response: %s", response);
+    zassert_equal(BMS_STATE_SHUTDOWN, bms.state);
+    zassert_equal(-EIO, bms.last_shutdown_errno);
 }
 
 ZTEST_SUITE(data_objects, NULL, NULL, NULL, NULL, NULL);

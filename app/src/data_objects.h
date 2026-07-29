@@ -100,6 +100,16 @@
 #define APP_ID_MEAS_EXT_TEMP_AVG      0x8B
 #define APP_ID_MEAS_EFFECTIVE_ERRORS  0x8C
 #define APP_ID_MEAS_THERMAL_LATCH     0x8D
+#define APP_ID_MEAS_THERMAL_CLEAR_REQUEST    0x93
+#define APP_ID_MEAS_THERMAL_CLEAR_PENDING    0x94
+#define APP_ID_MEAS_THERMAL_CLEAR_COMPLETED  0x95
+#define APP_ID_MEAS_THERMAL_CLEAR_RESULT     0x96
+#define APP_ID_MEAS_THERMAL_CLEAR_REJECTION  0x97
+#define APP_ID_MEAS_SHUTDOWN_REQUEST         0x98
+#define APP_ID_MEAS_SHUTDOWN_PENDING         0x99
+#define APP_ID_MEAS_SHUTDOWN_COMPLETED       0x9A
+#define APP_ID_MEAS_SHUTDOWN_RESULT          0x9B
+#define APP_ID_MEAS_SHUTDOWN_REJECTION       0x9C
 
 /* Input data (e.g. set-points) */
 #define APP_ID_INPUT            0x09
@@ -157,7 +167,7 @@ void reset_device();
 /**
  * Callback to invoke bms_shutdown via ThingSet
  */
-void shutdown();
+int32_t shutdown();
 
 /**
  * Queue manual thermal shutdown recovery for the main-loop temperature boundary.
