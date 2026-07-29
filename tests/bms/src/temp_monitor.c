@@ -6,11 +6,12 @@
 
 #include <errno.h>
 #include <math.h>
+#include <string.h>
 
 #include <zephyr/sys/util.h>
 #include <zephyr/ztest.h>
 
-#include <bms/temp_monitor.h>
+#include <bms/bms.h>
 
 static void update_seconds(struct bms_temp_monitor *monitor, const float *temperatures,
                            bool fresh, unsigned int seconds)
@@ -325,6 +326,160 @@ ZTEST(temp_monitor, test_invalid_samples_and_config)
     config.warn_degC = 80.1F;
     zassert_equal(-EINVAL, bms_temp_monitor_validate_config(&config));
     zassert_equal(-EINVAL, bms_temp_monitor_validate_config(NULL));
+}
+
+ZTEST(temp_monitor, test_missing_nvm_fields_keep_safe_defaults)
+{
+    struct bms_context local = {0};
+
+    bms_init_config(&local, CELL_TYPE_NMC, 10.0F);
+    local.nominal_capacity_Ah = 11.0F;
+    local.ic_conf.cell_ov_limit = 4.10F;
+    local.temp_monitor.config.warn_degC = 0.0F;
+    local.temp_monitor.config.recover_degC = 0.0F;
+    local.ic_conf.fet_ot_limit = 0.0F;
+    local.ic_conf.fet_ot_recovery = 0.0F;
+    local.ic_conf.fet_ot_delay_s = 0U;
+
+    zassert_equal(0, bms_temp_config_migrate(&local, 0U));
+    zassert_within(45.0F, local.temp_monitor.config.warn_degC, 0.001F);
+    zassert_within(40.0F, local.temp_monitor.config.recover_degC, 0.001F);
+    zassert_within(100.0F, local.ic_conf.fet_ot_limit, 0.001F);
+    zassert_within(80.0F, local.ic_conf.fet_ot_recovery, 0.001F);
+    zassert_equal(2U, local.ic_conf.fet_ot_delay_s);
+    zassert_within(11.0F, local.nominal_capacity_Ah, 0.001F);
+    zassert_within(4.10F, local.ic_conf.cell_ov_limit, 0.001F);
+}
+
+ZTEST(temp_monitor, test_current_nvm_version_preserves_temperature_configuration)
+{
+    struct bms_context local = {0};
+
+    bms_init_runtime(&local);
+    bms_init_config(&local, CELL_TYPE_NMC, 10.0F);
+    local.temp_monitor.config.warn_degC = 55.0F;
+    local.temp_monitor.config.recover_degC = 45.0F;
+    local.ic_conf.fet_ot_limit = 110.0F;
+    local.ic_conf.fet_ot_recovery = 90.0F;
+    local.ic_conf.fet_ot_delay_s = 4U;
+
+    zassert_equal(0, bms_temp_config_migrate(&local, BMS_TEMP_CONFIG_VERSION));
+    zassert_within(55.0F, local.temp_monitor.config.warn_degC, 0.001F);
+    zassert_within(45.0F, local.temp_monitor.config.recover_degC, 0.001F);
+    zassert_within(110.0F, local.ic_conf.fet_ot_limit, 0.001F);
+    zassert_within(90.0F, local.ic_conf.fet_ot_recovery, 0.001F);
+    zassert_equal(4U, local.ic_conf.fet_ot_delay_s);
+}
+
+ZTEST(temp_monitor, test_unknown_nvm_version_uses_safe_temperature_defaults)
+{
+    struct bms_context local = {0};
+
+    bms_init_config(&local, CELL_TYPE_NMC, 12.0F);
+    local.temp_monitor.config.warn_degC = NAN;
+    local.ic_conf.fet_ot_limit = NAN;
+
+    zassert_equal(0, bms_temp_config_migrate(&local, UINT16_MAX));
+    zassert_within(45.0F, local.temp_monitor.config.warn_degC, 0.001F);
+    zassert_within(100.0F, local.ic_conf.fet_ot_limit, 0.001F);
+    zassert_within(12.0F, local.nominal_capacity_Ah, 0.001F);
+}
+
+ZTEST(temp_monitor, test_temperature_config_rejects_invalid_values)
+{
+    struct bms_context local = {0};
+
+    bms_init_runtime(&local);
+    bms_init_config(&local, CELL_TYPE_NMC, 10.0F);
+    zassert_equal(0, bms_validate_temperature_config(&local));
+
+    local.temp_monitor.config.warn_degC = NAN;
+    zassert_equal(-EINVAL, bms_validate_temperature_config(&local));
+    local.temp_monitor.config.warn_degC = 45.0F;
+
+    local.temp_monitor.config.recover_degC = local.temp_monitor.config.warn_degC;
+    zassert_equal(-EINVAL, bms_validate_temperature_config(&local));
+    local.temp_monitor.config.recover_degC = 40.0F;
+
+    local.ic_conf.fet_ot_recovery = local.ic_conf.fet_ot_limit - 9.0F;
+    zassert_equal(-EINVAL, bms_validate_temperature_config(&local));
+    local.ic_conf.fet_ot_recovery = 80.0F;
+
+    local.ic_conf.fet_ot_delay_s = 0U;
+    zassert_equal(-EINVAL, bms_validate_temperature_config(&local));
+    local.ic_conf.fet_ot_delay_s = 11U;
+    zassert_equal(-EINVAL, bms_validate_temperature_config(&local));
+}
+
+ZTEST(temp_monitor, test_temperature_telemetry_reports_masks_aggregates_and_effective_errors)
+{
+    struct bms_context local = {0};
+    float temperatures[5] = {25.0F, NAN, 50.0F, 30.0F, 40.0F};
+
+    bms_init_runtime(&local);
+    bms_init_config(&local, CELL_TYPE_NMC, 10.0F);
+    local.ic_data.used_thermistors = 5U;
+    memcpy(local.ic_data.cell_temps, temperatures, sizeof(temperatures));
+    local.ic_data.error_flags = BMS_ERR_CELL_OVERVOLTAGE;
+    local.latched_error_flags = BMS_ERR_FET_OVERTEMP;
+
+    for (unsigned int i = 0U; i < 7U; i++) {
+        bms_temperature_update(&local, true, 1000U);
+    }
+
+    zassert_equal(BIT(0) | BIT(2) | BIT(3) | BIT(4), local.temp_monitor.present_mask);
+    zassert_equal(BIT(1), local.temp_monitor.invalid_mask);
+    zassert_equal(0U, local.temp_monitor.disconnected_latched_mask);
+    zassert_equal(BIT(2), local.temp_monitor.overtemp_mask);
+    zassert_within(25.0F, local.temp_monitor.temp_min_degC, 0.001F);
+    zassert_within(50.0F, local.temp_monitor.temp_max_degC, 0.001F);
+    zassert_within(36.25F, local.temp_monitor.temp_avg_degC, 0.001F);
+    zassert_equal(BMS_ERR_CELL_OVERVOLTAGE | BMS_ERR_FET_OVERTEMP,
+                  bms_effective_error_flags(&local));
+}
+
+ZTEST(temp_monitor, test_manual_clear_request_is_consumed_by_temperature_update)
+{
+    struct bms_context local = {0};
+    float temperatures[5] = {25.0F, 25.0F, 25.0F, 25.0F, 25.0F};
+
+    bms_init_runtime(&local);
+    bms_init_config(&local, CELL_TYPE_NMC, 10.0F);
+    local.ic_data.used_thermistors = 5U;
+    memcpy(local.ic_data.cell_temps, temperatures, sizeof(temperatures));
+    local.ic_data.mosfet_temp = 25.0F;
+    local.ic_data.shunt_temp = 25.0F;
+    local.ic_data.current = 0.0F;
+    local.latched_error_flags = BMS_ERR_FET_OVERTEMP;
+
+    zassert_equal(0, bms_request_thermal_shutdown_clear(&local));
+    zassert_true(local.latched_error_flags & BMS_ERR_FET_OVERTEMP);
+
+    bms_temperature_update(&local, true, 30000U);
+    zassert_false(local.latched_error_flags & BMS_ERR_FET_OVERTEMP);
+}
+
+ZTEST(temp_monitor, test_failed_manual_clear_request_is_consumed_once)
+{
+    struct bms_context local = {0};
+    float temperatures[5] = {25.0F, 25.0F, 25.0F, 25.0F, 25.0F};
+
+    bms_init_runtime(&local);
+    bms_init_config(&local, CELL_TYPE_NMC, 10.0F);
+    local.ic_data.used_thermistors = 5U;
+    memcpy(local.ic_data.cell_temps, temperatures, sizeof(temperatures));
+    local.ic_data.mosfet_temp = 25.0F;
+    local.ic_data.shunt_temp = 25.0F;
+    local.ic_data.current = 2.0F;
+    local.latched_error_flags = BMS_ERR_FET_OVERTEMP;
+
+    zassert_equal(0, bms_request_thermal_shutdown_clear(&local));
+    bms_temperature_update(&local, true, 30000U);
+    zassert_true(local.latched_error_flags & BMS_ERR_FET_OVERTEMP);
+
+    local.ic_data.current = 0.0F;
+    bms_temperature_update(&local, true, 30000U);
+    zassert_true(local.latched_error_flags & BMS_ERR_FET_OVERTEMP);
 }
 
 ZTEST_SUITE(temp_monitor, NULL, NULL, NULL, NULL, NULL);

@@ -53,6 +53,7 @@ void bms_init_runtime(struct bms_context *bms)
     bms->warning_flags = 0U;
     bms->thermal_recovery_ms = 0U;
     bms->temperatures_fresh = false;
+    atomic_clear(&bms->thermal_clear_requested);
 }
 
 void bms_init_config(struct bms_context *bms, enum bms_cell_type type, float nominal_capacity_Ah)
@@ -333,6 +334,10 @@ void bms_temperature_update(struct bms_context *bms, bool temperatures_fresh,
     else {
         bms->thermal_recovery_ms = 0U;
     }
+
+    if (atomic_cas(&bms->thermal_clear_requested, 1, 0)) {
+        (void)bms_clear_thermal_shutdown(bms);
+    }
 }
 
 int bms_clear_thermal_shutdown(struct bms_context *bms)
@@ -351,6 +356,56 @@ int bms_clear_thermal_shutdown(struct bms_context *bms)
     bms->thermal_recovery_ms = 0U;
 
     return 0;
+}
+
+int bms_request_thermal_shutdown_clear(struct bms_context *bms)
+{
+    if (bms == NULL) {
+        return -EINVAL;
+    }
+
+    atomic_set(&bms->thermal_clear_requested, 1);
+    return 0;
+}
+
+int bms_validate_temperature_config(const struct bms_context *bms)
+{
+    int ret;
+
+    if (bms == NULL) {
+        return -EINVAL;
+    }
+
+    ret = bms_temp_monitor_validate_config(&bms->temp_monitor.config);
+    if (ret != 0) {
+        return ret;
+    }
+
+    if (!isfinite(bms->ic_conf.fet_ot_limit) || !isfinite(bms->ic_conf.fet_ot_recovery) ||
+        bms->ic_conf.fet_ot_limit < 80.0F || bms->ic_conf.fet_ot_limit > 120.0F ||
+        bms->ic_conf.fet_ot_recovery < 60.0F ||
+        bms->ic_conf.fet_ot_recovery > bms->ic_conf.fet_ot_limit - 10.0F ||
+        bms->ic_conf.fet_ot_delay_s < 1U || bms->ic_conf.fet_ot_delay_s > 10U) {
+        return -EINVAL;
+    }
+
+    return 0;
+}
+
+int bms_temp_config_migrate(struct bms_context *bms, uint16_t stored_version)
+{
+    if (bms == NULL) {
+        return -EINVAL;
+    }
+
+    if (stored_version != BMS_TEMP_CONFIG_VERSION) {
+        bms_temp_monitor_init(&bms->temp_monitor);
+        bms->ic_conf.fet_ot_limit = 100.0F;
+        bms->ic_conf.fet_ot_recovery = 80.0F;
+        bms->ic_conf.fet_ot_delay_s = 2U;
+    }
+
+    return bms_validate_temperature_config(bms);
 }
 
 bool bms_chg_allowed(struct bms_context *bms)

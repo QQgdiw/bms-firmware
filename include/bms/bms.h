@@ -24,8 +24,11 @@ extern "C" {
 #include <stdbool.h>
 #include <stdint.h>
 
+#include <zephyr/sys/atomic.h>
+
 /* fixed number of OCV vs. SOC points */
 #define NUM_OCV_POINTS 21
+#define BMS_TEMP_CONFIG_VERSION 1U
 
 /**
  * Possible BMS states
@@ -101,6 +104,8 @@ struct bms_context
     uint32_t thermal_recovery_ms;
     /** Freshness of the on-board temperature values used for thermal recovery. */
     bool temperatures_fresh;
+    /** Cross-thread request consumed only by the temperature update boundary. */
+    atomic_t thermal_clear_requested;
 };
 
 /**
@@ -201,6 +206,24 @@ void bms_temperature_update(struct bms_context *bms, bool temperatures_fresh,
  * @returns 0 on success, -EBUSY while recovery conditions are not met.
  */
 int bms_clear_thermal_shutdown(struct bms_context *bms);
+
+/**
+ * Request thermal shutdown recovery from a concurrent command context.
+ *
+ * The request is consumed by bms_temperature_update(), after the latest BMS IC read has
+ * completed in the main loop.
+ */
+int bms_request_thermal_shutdown_clear(struct bms_context *bms);
+
+/**
+ * Restore temperature settings added after the legacy NVM schema.
+ */
+int bms_temp_config_migrate(struct bms_context *bms, uint16_t stored_version);
+
+/**
+ * Validate external probe and FET overtemperature settings without hardware side effects.
+ */
+int bms_validate_temperature_config(const struct bms_context *bms);
 
 #ifdef __cplusplus
 }

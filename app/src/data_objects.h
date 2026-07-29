@@ -66,6 +66,12 @@
 #define APP_ID_CONF_PRESET_LTO_CAPACITY     0xA5
 #define APP_ID_CONF_OCV_POINTS              0xB0
 #define APP_ID_CONF_SOC_POINTS              0xB1
+#define APP_ID_CONF_TEMP_SCHEMA_VERSION     0xC0
+#define APP_ID_CONF_EXT_TEMP_WARN           0xC1
+#define APP_ID_CONF_EXT_TEMP_RECOVER        0xC2
+#define APP_ID_CONF_FET_OT_LIMIT            0xC3
+#define APP_ID_CONF_FET_OT_RECOVERY         0xC4
+#define APP_ID_CONF_FET_OT_DELAY            0xC5
 
 /* Measurement data */
 #define APP_ID_MEAS                  0x07
@@ -85,16 +91,32 @@
 #define APP_ID_MEAS_CELL_MIN_VOLTAGE 0x82
 #define APP_ID_MEAS_CELL_MAX_VOLTAGE 0x83
 #define APP_ID_MEAS_BALANCING_STATUS 0x84
+#define APP_ID_MEAS_EXT_TEMP_PRESENT  0x85
+#define APP_ID_MEAS_EXT_TEMP_INVALID  0x86
+#define APP_ID_MEAS_EXT_TEMP_HISTORY  0x87
+#define APP_ID_MEAS_EXT_TEMP_OVERTEMP 0x88
+#define APP_ID_MEAS_EXT_TEMP_MIN      0x89
+#define APP_ID_MEAS_EXT_TEMP_MAX      0x8A
+#define APP_ID_MEAS_EXT_TEMP_AVG      0x8B
+#define APP_ID_MEAS_EFFECTIVE_ERRORS  0x8C
+#define APP_ID_MEAS_THERMAL_LATCH     0x8D
 
 /* Input data (e.g. set-points) */
 #define APP_ID_INPUT            0x09
 #define APP_ID_INPUT_CHG_ENABLE 0x90
 #define APP_ID_INPUT_DIS_ENABLE 0x91
+#define APP_ID_INPUT_CLEAR_THERMAL 0x92
 
 /**
  * Callback function to be called when conf values were changed
  */
 int data_objects_update_conf(enum thingset_callback_reason reason,
+                             const struct thingset_data_object *obj);
+
+/**
+ * Refresh derived measurement values before ThingSet serializes them.
+ */
+int data_objects_update_meas(enum thingset_callback_reason reason,
                              const struct thingset_data_object *obj);
 
 /**
@@ -126,5 +148,10 @@ void reset_device();
  * Callback to invoke bms_shutdown via ThingSet
  */
 void shutdown();
+
+/**
+ * Queue manual thermal shutdown recovery for the main-loop temperature boundary.
+ */
+int32_t clear_thermal_shutdown();
 
 #endif /* DATA_OBJECTS_H_ */

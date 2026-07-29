@@ -33,7 +33,7 @@ static THINGSET_DEFINE_FLOAT_ARRAY(cell_voltages_arr, 3, bms.ic_data.cell_voltag
                                    ARRAY_SIZE(bms.ic_data.cell_voltages));
 
 static THINGSET_DEFINE_FLOAT_ARRAY(cell_temps_arr, 1, bms.ic_data.cell_temps,
-                                   ARRAY_SIZE(bms.ic_data.cell_temps));
+                                   CONFIG_BMS_IC_MAX_THERMISTORS);
 
 static THINGSET_DEFINE_FLOAT_ARRAY(ocv_points_arr, 3, ocv_points, ARRAY_SIZE(ocv_points));
 
@@ -41,6 +41,9 @@ static THINGSET_DEFINE_FLOAT_ARRAY(soc_points_arr, 1, soc_points, ARRAY_SIZE(soc
 
 // used for xInitConf functions
 static float new_capacity = 0;
+static uint16_t temp_config_schema_version;
+static uint32_t effective_error_flags;
+static bool thermal_shutdown_latched;
 
 /**
  * ThingSet data objects (see https://github.com/ThingSet)
@@ -85,6 +88,30 @@ THINGSET_ADD_ITEM_ARRAY(APP_ID_CONF, APP_ID_CONF_OCV_POINTS, "sOcvPoints_V", &oc
 
 THINGSET_ADD_ITEM_ARRAY(APP_ID_CONF, APP_ID_CONF_SOC_POINTS, "sSocPoints_pct", &soc_points_arr,
                         THINGSET_ANY_R | THINGSET_ANY_W, TS_SUBSET_NVM);
+
+THINGSET_ADD_ITEM_UINT16(APP_ID_CONF, APP_ID_CONF_TEMP_SCHEMA_VERSION, "sTempSchemaVersion",
+                         &temp_config_schema_version, THINGSET_ANY_R | THINGSET_ANY_W,
+                         TS_SUBSET_NVM);
+
+THINGSET_ADD_ITEM_FLOAT(APP_ID_CONF, APP_ID_CONF_EXT_TEMP_WARN, "sExtTempWarn_degC",
+                        &bms.temp_monitor.config.warn_degC, 1, THINGSET_ANY_R | THINGSET_ANY_W,
+                        TS_SUBSET_NVM);
+
+THINGSET_ADD_ITEM_FLOAT(APP_ID_CONF, APP_ID_CONF_EXT_TEMP_RECOVER, "sExtTempRecover_degC",
+                        &bms.temp_monitor.config.recover_degC, 1,
+                        THINGSET_ANY_R | THINGSET_ANY_W, TS_SUBSET_NVM);
+
+THINGSET_ADD_ITEM_FLOAT(APP_ID_CONF, APP_ID_CONF_FET_OT_LIMIT, "sFetOTLimit_degC",
+                        &bms.ic_conf.fet_ot_limit, 1, THINGSET_ANY_R | THINGSET_ANY_W,
+                        TS_SUBSET_NVM);
+
+THINGSET_ADD_ITEM_FLOAT(APP_ID_CONF, APP_ID_CONF_FET_OT_RECOVERY, "sFetOTRecovery_degC",
+                        &bms.ic_conf.fet_ot_recovery, 1, THINGSET_ANY_R | THINGSET_ANY_W,
+                        TS_SUBSET_NVM);
+
+THINGSET_ADD_ITEM_UINT8(APP_ID_CONF, APP_ID_CONF_FET_OT_DELAY, "sFetOTDelay_s",
+                        &bms.ic_conf.fet_ot_delay_s, THINGSET_ANY_R | THINGSET_ANY_W,
+                        TS_SUBSET_NVM);
 
 // current limits
 
@@ -195,7 +222,7 @@ THINGSET_ADD_ITEM_FLOAT(APP_ID_CONF_PRESET_LTO, APP_ID_CONF_PRESET_LTO_CAPACITY,
 
 // MEAS DATA ////////////////////////////////////////////////////////////
 
-THINGSET_ADD_GROUP(TS_ID_ROOT, APP_ID_MEAS, "Meas", THINGSET_NO_CALLBACK);
+THINGSET_ADD_GROUP(TS_ID_ROOT, APP_ID_MEAS, "Meas", &data_objects_update_meas);
 
 THINGSET_ADD_ITEM_FLOAT(APP_ID_MEAS, APP_ID_MEAS_PACK_VOLTAGE, "rPackVoltage_V",
                         &bms.ic_data.total_voltage, 2, THINGSET_ANY_R, TS_SUBSET_LIVE);
@@ -253,6 +280,34 @@ THINGSET_ADD_ITEM_FLOAT(APP_ID_MEAS, APP_ID_MEAS_CELL_MAX_VOLTAGE, "rCellMaxVolt
 THINGSET_ADD_ITEM_UINT32(APP_ID_MEAS, APP_ID_MEAS_BALANCING_STATUS, "rBalancingStatus",
                          &bms.ic_data.balancing_status, THINGSET_ANY_R, TS_SUBSET_LIVE);
 
+THINGSET_ADD_ITEM_UINT32(APP_ID_MEAS, APP_ID_MEAS_EXT_TEMP_PRESENT, "rExtTempPresentMask",
+                         &bms.temp_monitor.present_mask, THINGSET_ANY_R, TS_SUBSET_LIVE);
+
+THINGSET_ADD_ITEM_UINT32(APP_ID_MEAS, APP_ID_MEAS_EXT_TEMP_INVALID, "rExtTempInvalidMask",
+                         &bms.temp_monitor.invalid_mask, THINGSET_ANY_R, TS_SUBSET_LIVE);
+
+THINGSET_ADD_ITEM_UINT32(APP_ID_MEAS, APP_ID_MEAS_EXT_TEMP_HISTORY, "rExtTempHistoryMask",
+                         &bms.temp_monitor.disconnected_latched_mask, THINGSET_ANY_R,
+                         TS_SUBSET_LIVE);
+
+THINGSET_ADD_ITEM_UINT32(APP_ID_MEAS, APP_ID_MEAS_EXT_TEMP_OVERTEMP, "rExtTempOvertempMask",
+                         &bms.temp_monitor.overtemp_mask, THINGSET_ANY_R, TS_SUBSET_LIVE);
+
+THINGSET_ADD_ITEM_FLOAT(APP_ID_MEAS, APP_ID_MEAS_EXT_TEMP_MIN, "rExtTempMin_degC",
+                        &bms.temp_monitor.temp_min_degC, 1, THINGSET_ANY_R, TS_SUBSET_LIVE);
+
+THINGSET_ADD_ITEM_FLOAT(APP_ID_MEAS, APP_ID_MEAS_EXT_TEMP_MAX, "rExtTempMax_degC",
+                        &bms.temp_monitor.temp_max_degC, 1, THINGSET_ANY_R, TS_SUBSET_LIVE);
+
+THINGSET_ADD_ITEM_FLOAT(APP_ID_MEAS, APP_ID_MEAS_EXT_TEMP_AVG, "rExtTempAvg_degC",
+                        &bms.temp_monitor.temp_avg_degC, 1, THINGSET_ANY_R, TS_SUBSET_LIVE);
+
+THINGSET_ADD_ITEM_UINT32(APP_ID_MEAS, APP_ID_MEAS_EFFECTIVE_ERRORS, "rEffectiveErrorFlags",
+                         &effective_error_flags, THINGSET_ANY_R, TS_SUBSET_LIVE);
+
+THINGSET_ADD_ITEM_BOOL(APP_ID_MEAS, APP_ID_MEAS_THERMAL_LATCH, "rThermalShutdownLatched",
+                       &thermal_shutdown_latched, THINGSET_ANY_R, TS_SUBSET_LIVE);
+
 // INPUT DATA /////////////////////////////////////////////////////////////
 
 THINGSET_ADD_GROUP(TS_ID_ROOT, APP_ID_INPUT, "Input", THINGSET_NO_CALLBACK);
@@ -263,13 +318,34 @@ THINGSET_ADD_ITEM_BOOL(APP_ID_INPUT, APP_ID_INPUT_CHG_ENABLE, "wChgEnable", &bms
 THINGSET_ADD_ITEM_BOOL(APP_ID_INPUT, APP_ID_INPUT_DIS_ENABLE, "wDisEnable", &bms.dis_enable,
                        THINGSET_ANY_R | THINGSET_ANY_W, 0);
 
+THINGSET_ADD_FN_INT32(APP_ID_INPUT, APP_ID_INPUT_CLEAR_THERMAL, "xClearThermalShutdown",
+                      &clear_thermal_shutdown, THINGSET_ANY_RW);
+
 int data_objects_update_conf(enum thingset_callback_reason reason,
                              const struct thingset_data_object *obj)
 {
     if (reason == THINGSET_CALLBACK_POST_WRITE) {
-        // ToDo: Validate new settings before applying them
+        uint32_t config_flags = BMS_IC_CONF_ALL;
+        int ret = bms_validate_temperature_config(&bms);
 
-        bms_ic_configure(bms.ic_dev, &bms.ic_conf, BMS_IC_CONF_ALL);
+        if (ret != 0) {
+            bms_temp_config_migrate(&bms, 0U);
+            return ret;
+        }
+
+        if (obj != NULL &&
+            (obj->id == APP_ID_CONF_EXT_TEMP_WARN ||
+             obj->id == APP_ID_CONF_EXT_TEMP_RECOVER ||
+             obj->id == APP_ID_CONF_FET_OT_LIMIT ||
+             obj->id == APP_ID_CONF_FET_OT_RECOVERY ||
+             obj->id == APP_ID_CONF_FET_OT_DELAY)) {
+            config_flags = BMS_IC_CONF_TEMP_LIMITS;
+        }
+
+        ret = bms_ic_configure(bms.ic_dev, &bms.ic_conf, config_flags);
+        if (ret < 0) {
+            return ret;
+        }
 
 #ifdef CONFIG_THINGSET_STORAGE
         thingset_storage_save_queued(true);
@@ -277,6 +353,44 @@ int data_objects_update_conf(enum thingset_callback_reason reason,
     }
     return 0;
 }
+
+int data_objects_update_meas(enum thingset_callback_reason reason,
+                             const struct thingset_data_object *obj)
+{
+    if (reason == THINGSET_CALLBACK_PRE_READ) {
+        effective_error_flags = bms_effective_error_flags(&bms);
+        thermal_shutdown_latched =
+            (bms.latched_error_flags &
+             (BMS_ERR_FET_OVERTEMP | BMS_ERR_TEMP_SENSOR_FAILURE)) != 0U;
+    }
+
+    return 0;
+}
+
+static int data_objects_migrate_temperature_config(void)
+{
+    bool save_migrated_config = temp_config_schema_version != BMS_TEMP_CONFIG_VERSION;
+    int ret = bms_temp_config_migrate(&bms, temp_config_schema_version);
+
+    if (ret != 0) {
+        ret = bms_temp_config_migrate(&bms, 0U);
+        save_migrated_config = true;
+    }
+    if (ret != 0) {
+        return ret;
+    }
+
+    temp_config_schema_version = BMS_TEMP_CONFIG_VERSION;
+#ifdef CONFIG_THINGSET_STORAGE
+    if (save_migrated_config) {
+        thingset_storage_save_queued(true);
+    }
+#endif
+
+    return 0;
+}
+
+SYS_INIT(data_objects_migrate_temperature_config, APPLICATION, 41);
 
 int32_t bat_preset(enum bms_cell_type type)
 {
@@ -325,4 +439,9 @@ void reset_device()
 void shutdown()
 {
     bms_ic_set_mode(bms.ic_dev, BMS_IC_MODE_OFF);
+}
+
+int32_t clear_thermal_shutdown()
+{
+    return bms_request_thermal_shutdown_clear(&bms);
 }
