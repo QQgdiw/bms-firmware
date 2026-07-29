@@ -31,6 +31,7 @@ struct bq769x0_emul_data
     /* Memory of bq769x2 for subcommands / data */
     uint8_t data_mem[BQ_DATA_MEM_SIZE];
     uint32_t cur_reg;
+    uint16_t drop_write_address;
 };
 
 struct bq769x0_emul_cfg
@@ -64,6 +65,13 @@ void bq769x2_emul_set_data_mem(const struct emul *em, uint16_t addr, uint8_t byt
     struct bq769x0_emul_data *em_data = em->data;
 
     em_data->data_mem[addr] = byte;
+}
+
+void bq769x2_emul_drop_next_data_mem_write(const struct emul *target, uint16_t address)
+{
+    struct bq769x0_emul_data *em_data = target->data;
+
+    em_data->drop_write_address = address;
 }
 
 /*
@@ -111,8 +119,13 @@ static int bq769x0_emul_write_bytes(const struct emul *em, const uint8_t reg_add
             return -EINVAL;
         }
 
-        memcpy(&em_data->data_mem[data_addr], &em_data->direct_mem[BQ769X2_SUBCMD_DATA_START],
-               subcmd_bytes);
+        if (data_addr == em_data->drop_write_address) {
+            em_data->drop_write_address = UINT16_MAX;
+        }
+        else {
+            memcpy(&em_data->data_mem[data_addr], &em_data->direct_mem[BQ769X2_SUBCMD_DATA_START],
+                   subcmd_bytes);
+        }
     }
     else if (reg_addr == BQ769X2_CMD_SUBCMD_LOWER && num_bytes == 2) {
         /* writing to SUBCMD register initiates a subcmd / data read */
@@ -199,6 +212,10 @@ static struct i2c_emul_api bus_api = {
 
 static int bq769x2_emul_init(const struct emul *target, const struct device *parent)
 {
+    struct bq769x0_emul_data *em_data = target->data;
+
+    em_data->drop_write_address = UINT16_MAX;
+
     return 0;
 }
 

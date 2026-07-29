@@ -221,6 +221,15 @@ static int bq769x2_configure_cell_uvp(const struct device *dev, struct bms_ic_co
     return err == 0 ? 0 : -EIO;
 }
 
+static bool bq769x2_fet_ot_config_valid(const struct bms_ic_conf *conf)
+{
+    return isfinite(conf->fet_ot_limit) && isfinite(conf->fet_ot_recovery)
+           && conf->fet_ot_limit >= 80.0F && conf->fet_ot_limit <= 120.0F
+           && conf->fet_ot_recovery >= 60.0F
+           && conf->fet_ot_recovery <= conf->fet_ot_limit - 10.0F
+           && conf->fet_ot_delay_s >= 1U && conf->fet_ot_delay_s <= 10U;
+}
+
 static int bq769x2_configure_temp_limits(const struct device *dev, struct bms_ic_conf *ic_conf)
 {
     int err = 0;
@@ -242,6 +251,9 @@ static int bq769x2_configure_temp_limits(const struct device *dev, struct bms_ic
     int8_t utc_recovery = CLAMP(utc_threshold + hyst, -40, 120);
     int8_t utd_threshold = CLAMP(ic_conf->dis_ut_limit, -40, 120);
     int8_t utd_recovery = CLAMP(utd_threshold + hyst, -40, 120);
+    int8_t otf_threshold = (int8_t)ic_conf->fet_ot_limit;
+    int8_t otf_recovery = (int8_t)ic_conf->fet_ot_recovery;
+    uint8_t otf_delay = ic_conf->fet_ot_delay_s;
 
     err |= bq769x2_datamem_write_i1(dev, BQ769X2_PROT_OTC_THRESHOLD, otc_threshold);
     err |= bq769x2_datamem_write_i1(dev, BQ769X2_PROT_OTC_RECOVERY, otc_recovery);
@@ -252,6 +264,9 @@ static int bq769x2_configure_temp_limits(const struct device *dev, struct bms_ic
     err |= bq769x2_datamem_write_i1(dev, BQ769X2_PROT_UTC_RECOVERY, utc_recovery);
     err |= bq769x2_datamem_write_i1(dev, BQ769X2_PROT_UTD_THRESHOLD, utd_threshold);
     err |= bq769x2_datamem_write_i1(dev, BQ769X2_PROT_UTD_RECOVERY, utd_recovery);
+    err |= bq769x2_datamem_write_i1(dev, BQ769X2_PROT_OTF_THRESHOLD, otf_threshold);
+    err |= bq769x2_datamem_write_u1(dev, BQ769X2_PROT_OTF_DELAY, otf_delay);
+    err |= bq769x2_datamem_write_i1(dev, BQ769X2_PROT_OTF_RECOVERY, otf_recovery);
 
     ic_conf->chg_ot_limit = otc_threshold;
     ic_conf->dis_ot_limit = otd_threshold;
@@ -260,14 +275,33 @@ static int bq769x2_configure_temp_limits(const struct device *dev, struct bms_ic
     ic_conf->temp_limit_hyst = hyst;
 
     /* temperature protection has to be enabled manually */
-    union bq769x2_reg_safety_b prot_enabled_b;
+    union bq769x2_reg_safety_b prot_enabled_b = {0};
     err |= bq769x2_datamem_read_u1(dev, BQ769X2_SET_PROT_ENABLED_B, &prot_enabled_b.byte);
     if (!err) {
         prot_enabled_b.OTC = 1;
         prot_enabled_b.OTD = 1;
         prot_enabled_b.UTC = 1;
         prot_enabled_b.UTD = 1;
+        prot_enabled_b.OTF = 1;
         err |= bq769x2_datamem_write_u1(dev, BQ769X2_SET_PROT_ENABLED_B, prot_enabled_b.byte);
+    }
+
+    int8_t otf_threshold_readback = 0;
+    int8_t otf_recovery_readback = 0;
+    uint8_t otf_delay_readback = 0;
+    uint8_t prot_enabled_b_readback = 0;
+
+    err |= bq769x2_datamem_read_i1(dev, BQ769X2_PROT_OTF_THRESHOLD,
+                                   &otf_threshold_readback);
+    err |= bq769x2_datamem_read_u1(dev, BQ769X2_PROT_OTF_DELAY, &otf_delay_readback);
+    err |= bq769x2_datamem_read_i1(dev, BQ769X2_PROT_OTF_RECOVERY, &otf_recovery_readback);
+    err |= bq769x2_datamem_read_u1(dev, BQ769X2_SET_PROT_ENABLED_B,
+                                   &prot_enabled_b_readback);
+
+    if (otf_threshold_readback != otf_threshold || otf_delay_readback != otf_delay
+        || otf_recovery_readback != otf_recovery
+        || prot_enabled_b_readback != prot_enabled_b.byte) {
+        err = -EIO;
     }
 
     return err == 0 ? 0 : -EIO;
@@ -602,6 +636,10 @@ static int bms_ic_bq769x2_configure(const struct device *dev, struct bms_ic_conf
             ic_conf->pchg_stop_voltage > 32.767F) {
             return -EINVAL;
         }
+    }
+
+    if (flags & BMS_IC_CONF_TEMP_LIMITS && !bq769x2_fet_ot_config_valid(ic_conf)) {
+        return -EINVAL;
     }
 
     err |= bq769x2_config_update_mode(dev, true);

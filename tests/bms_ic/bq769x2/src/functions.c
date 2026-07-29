@@ -397,6 +397,43 @@ ZTEST(bq769x2_functions, test_apply_cell_ovp)
     zassert_equal(2, bq769x2_emul_get_data_mem(bms_ic_emul, 0x927C));
 }
 
+ZTEST(bq769x2_functions, test_apply_fet_overtemp_protection)
+{
+    bms.ic_conf.fet_ot_limit = 100.0F;
+    bms.ic_conf.fet_ot_recovery = 80.0F;
+    bms.ic_conf.fet_ot_delay_s = 2U;
+
+    int ret = bms_ic_configure(bms.ic_dev, &bms.ic_conf, BMS_IC_CONF_TEMP_LIMITS);
+
+    zassert_equal(BMS_IC_CONF_TEMP_LIMITS, ret);
+    zassert_equal(100, (int8_t)bq769x2_emul_get_data_mem(bms_ic_emul, 0x92A0));
+    zassert_equal(2, bq769x2_emul_get_data_mem(bms_ic_emul, 0x92A1));
+    zassert_equal(80, (int8_t)bq769x2_emul_get_data_mem(bms_ic_emul, 0x92A2));
+    zassert_true(bq769x2_emul_get_data_mem(bms_ic_emul, 0x9262) & BIT(7));
+}
+
+ZTEST(bq769x2_functions, test_reject_invalid_fet_overtemp_protection)
+{
+    bms.ic_conf.fet_ot_limit = 79.0F;
+    bms.ic_conf.fet_ot_recovery = 80.0F;
+    bms.ic_conf.fet_ot_delay_s = 0U;
+
+    zassert_equal(-EINVAL,
+                  bms_ic_configure(bms.ic_dev, &bms.ic_conf, BMS_IC_CONF_TEMP_LIMITS));
+}
+
+ZTEST(bq769x2_functions, test_fet_overtemp_readback_mismatch_fails)
+{
+    bms.ic_conf.fet_ot_limit = 100.0F;
+    bms.ic_conf.fet_ot_recovery = 80.0F;
+    bms.ic_conf.fet_ot_delay_s = 2U;
+    bq769x2_emul_set_data_mem(bms_ic_emul, BQ769X2_PROT_OTF_THRESHOLD, 0U);
+    bq769x2_emul_drop_next_data_mem_write(bms_ic_emul, BQ769X2_PROT_OTF_THRESHOLD);
+
+    zassert_equal(-EIO,
+                  bms_ic_configure(bms.ic_dev, &bms.ic_conf, BMS_IC_CONF_TEMP_LIMITS));
+}
+
 ZTEST(bq769x2_functions, test_apply_temp_limits)
 {
     int err;
@@ -409,6 +446,9 @@ ZTEST(bq769x2_functions, test_apply_temp_limits)
     bms.ic_conf.chg_ot_limit = 55;
     bms.ic_conf.chg_ut_limit = 0;
     bms.ic_conf.temp_limit_hyst = 5;
+    bms.ic_conf.fet_ot_limit = 100.0F;
+    bms.ic_conf.fet_ot_recovery = 80.0F;
+    bms.ic_conf.fet_ot_delay_s = 2U;
 
     err = bms_ic_configure(bms.ic_dev, &bms.ic_conf, BMS_IC_CONF_TEMP_LIMITS);
     zassert_equal(BMS_IC_CONF_TEMP_LIMITS, err);
@@ -553,7 +593,7 @@ ZTEST(bq769x2_functions, test_apply_temp_limits)
     zassert_equal(120, (int8_t)bq769x2_emul_get_data_mem(bms_ic_emul, 0x92A8));
 
     // check if the protection was enabled
-    zassert_equal((1U << 0) | (1U << 1) | (1U << 4) | (1U << 5),
+    zassert_equal((1U << 0) | (1U << 1) | (1U << 4) | (1U << 5) | BIT(7),
                   bq769x2_emul_get_data_mem(bms_ic_emul, 0x9262));
 }
 

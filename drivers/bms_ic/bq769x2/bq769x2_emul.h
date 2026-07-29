@@ -21,6 +21,8 @@ uint8_t bq769x2_emul_get_data_mem(const struct emul *em, uint16_t addr);
 
 void bq769x2_emul_set_data_mem(const struct emul *em, uint16_t addr, uint8_t byte);
 
+void bq769x2_emul_drop_next_data_mem_write(const struct emul *target, uint16_t address);
+
 #ifdef __cplusplus
 }
 #endif

@@ -110,6 +110,12 @@ struct bms_ic_conf
     float chg_ut_limit;
     /** Temperature limit hysteresis (°C) */
     float temp_limit_hyst;
+    /** FET/shunt hardware over-temperature threshold (°C). */
+    float fet_ot_limit;
+    /** FET/shunt hardware over-temperature recovery threshold (°C). */
+    float fet_ot_recovery;
+    /** FET/shunt hardware over-temperature delay (s). */
+    uint8_t fet_ot_delay_s;
 
     /* Balancing settings */
     /** Balancing cell voltage target difference (V) */
