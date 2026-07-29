@@ -75,6 +75,8 @@ void init_conf()
     bms.warning_flags = 0U;
     bms.thermal_recovery_ms = 0U;
     bms.temperatures_fresh = false;
+    bms.last_fault_errno = 0;
+    bms.last_shutdown_errno = 0;
     bms_temp_monitor_init(&bms.temp_monitor);
 }
 
@@ -91,6 +93,8 @@ static void assert_startup_failure_is_fail_closed(int expected_ret)
     zassert_equal(expected_ret, ret);
     zassert_equal(BMS_STATE_SHUTDOWN, bms.state);
     zassert_true(bms.latched_error_flags & BMS_ERR_TEMP_CONFIG_FAILURE);
+    zassert_equal(expected_ret, bms.last_fault_errno);
+    zassert_equal(0, bms.last_shutdown_errno);
     zassert_false(bms_chg_allowed(&bms));
     zassert_false(bms_dis_allowed(&bms));
     zassert_true(bq769x2_emul_get_data_mem(bms_ic_emul, BQ769X2_SUBCMD_FET_CONTROL)
@@ -126,6 +130,72 @@ ZTEST(state_machine, test_shutdown_reports_persistent_fet_control_failure)
                   & BIT(2));
 }
 
+ZTEST(state_machine, test_switch_write_failures_enter_checked_shutdown_without_normal_progress)
+{
+    static const struct {
+        enum bms_state initial_state;
+        bool full;
+        bool empty;
+    } cases[] = {
+        {BMS_STATE_OFF, true, false},
+        {BMS_STATE_OFF, false, true},
+        {BMS_STATE_CHG, false, false},
+        {BMS_STATE_CHG, true, false},
+        {BMS_STATE_DIS, false, false},
+        {BMS_STATE_DIS, false, true},
+        {BMS_STATE_NORMAL, true, false},
+        {BMS_STATE_NORMAL, false, true},
+    };
+
+    for (size_t i = 0U; i < ARRAY_SIZE(cases); i++) {
+        init_conf();
+        bms.state = cases[i].initial_state;
+        bms.full = cases[i].full;
+        bms.empty = cases[i].empty;
+        bq769x2_emul_fail_next_data_mem_write(bms_ic_emul,
+                                               BQ769X2_SUBCMD_FET_CONTROL);
+
+        bms_state_machine(&bms);
+
+        zassert_equal(BMS_STATE_SHUTDOWN, bms.state, "case %u advanced normally", i);
+        zassert_true(bms.latched_error_flags & BMS_ERR_POWER_PATH_FAILURE,
+                     "case %u did not latch switch failure", i);
+        zassert_equal(-EIO, bms.last_fault_errno, "case %u lost initiating errno", i);
+        zassert_equal(0, bms.last_shutdown_errno, "case %u shutdown failed", i);
+    }
+}
+
+ZTEST(state_machine, test_switch_and_shutdown_failures_preserve_both_diagnostics)
+{
+    init_conf();
+    bms.full = true;
+    bq769x2_emul_fail_data_mem_writes(bms_ic_emul, BQ769X2_SUBCMD_FET_CONTROL, 3U);
+
+    bms_state_machine(&bms);
+
+    zassert_equal(BMS_STATE_SHUTDOWN, bms.state);
+    zassert_true(bms.latched_error_flags & BMS_ERR_POWER_PATH_FAILURE);
+    zassert_equal(-EIO, bms.last_fault_errno);
+    zassert_equal(-EIO, bms.last_shutdown_errno);
+}
+
+ZTEST(state_machine, test_normal_with_both_paths_forbidden_closes_both_in_one_iteration)
+{
+    init_conf();
+    zassert_ok(bms_ic_set_switches(bms.ic_dev, BMS_SWITCH_CHG | BMS_SWITCH_DIS, true));
+    bms.state = BMS_STATE_NORMAL;
+    bms.latched_error_flags = BMS_ERR_FET_OVERTEMP;
+    bq769x2_emul_set_data_mem(bms_ic_emul, BQ769X2_SUBCMD_FET_CONTROL, 0U);
+
+    bms_state_machine(&bms);
+
+    zassert_equal(BMS_STATE_OFF, bms.state);
+    zassert_equal(BIT(0) | BIT(2),
+                  bq769x2_emul_get_data_mem(bms_ic_emul,
+                                           BQ769X2_SUBCMD_FET_CONTROL)
+                      & (BIT(0) | BIT(2)));
+}
+
 ZTEST(state_machine, test_startup_config_success_returns_without_shutdown)
 {
     init_conf();
@@ -146,6 +216,8 @@ ZTEST(state_machine, test_startup_active_failure_does_not_continue_to_configure)
     zassert_equal(-EIO, ret);
     zassert_equal(BMS_STATE_SHUTDOWN, bms.state);
     zassert_true(bms.latched_error_flags & BMS_ERR_TEMP_CONFIG_FAILURE);
+    zassert_equal(-EIO, bms.last_fault_errno);
+    zassert_equal(0, bms.last_shutdown_errno);
     zassert_equal(0U,
                   bq769x2_emul_get_data_mem(bms_ic_emul, BQ769X2_PROT_OTF_THRESHOLD));
 }
@@ -168,6 +240,8 @@ ZTEST(state_machine, test_startup_persistent_active_and_shutdown_failure_is_boun
                                                 BQ769X2_SUBCMD_DEVICE_NUMBER));
     zassert_equal(BMS_STATE_SHUTDOWN, bms.state);
     zassert_true(bms.latched_error_flags & BMS_ERR_TEMP_CONFIG_FAILURE);
+    zassert_equal(-EIO, bms.last_fault_errno);
+    zassert_equal(-EIO, bms.last_shutdown_errno);
     zassert_equal(0U,
                   bq769x2_emul_get_data_mem(bms_ic_emul, BQ769X2_PROT_OTF_THRESHOLD));
     zassert_false(bq769x2_emul_get_data_mem(bms_ic_emul, BQ769X2_SUBCMD_FET_CONTROL)
@@ -189,6 +263,8 @@ ZTEST(state_machine, test_startup_fet_off_precondition_failure_stops_configurati
     zassert_equal(-EIO, ret);
     zassert_equal(BMS_STATE_SHUTDOWN, bms.state);
     zassert_true(bms.latched_error_flags & BMS_ERR_TEMP_CONFIG_FAILURE);
+    zassert_equal(-EIO, bms.last_fault_errno);
+    zassert_equal(-EIO, bms.last_shutdown_errno);
     zassert_equal(0U,
                   bq769x2_emul_get_data_mem(bms_ic_emul, BQ769X2_PROT_OTF_THRESHOLD));
     zassert_false(bq769x2_emul_get_data_mem(bms_ic_emul, BQ769X2_SUBCMD_FET_CONTROL)

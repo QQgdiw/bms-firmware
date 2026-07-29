@@ -153,6 +153,8 @@ ZTEST(data_objects, test_ic_failure_reapplies_last_known_good_before_returning)
 ZTEST(data_objects, test_rollback_failure_latches_fail_closed_error)
 {
     prepare_transaction_test();
+    bms.state = BMS_STATE_NORMAL;
+    zassert_ok(bms_ic_set_switches(bms.ic_dev, BMS_SWITCH_CHG | BMS_SWITCH_DIS, true));
     configure_results[0] = -EIO;
     configure_results[1] = -ENODEV;
 
@@ -164,6 +166,9 @@ ZTEST(data_objects, test_rollback_failure_latches_fail_closed_error)
     zassert_true(bms.latched_error_flags & BMS_ERR_TEMP_CONFIG_FAILURE);
     zassert_false(bms_chg_allowed(&bms));
     zassert_false(bms_dis_allowed(&bms));
+    zassert_equal(BMS_STATE_SHUTDOWN, bms.state);
+    zassert_equal(-EIO, bms.last_fault_errno);
+    zassert_equal(0, bms.last_shutdown_errno);
     zassert_equal(0U, storage_save_count);
 }
 
@@ -293,6 +298,8 @@ ZTEST(data_objects, test_parser_mixed_map_rollback_failure_latches_fail_closed)
     char response[32];
 
     prepare_transaction_test();
+    bms.state = BMS_STATE_NORMAL;
+    zassert_ok(bms_ic_set_switches(bms.ic_dev, BMS_SWITCH_CHG | BMS_SWITCH_DIS, true));
     configure_results[0] = -EIO;
     configure_results[1] = -ENODEV;
 
@@ -307,6 +314,9 @@ ZTEST(data_objects, test_parser_mixed_map_rollback_failure_latches_fail_closed)
     zassert_true(bms.latched_error_flags & BMS_ERR_TEMP_CONFIG_FAILURE);
     zassert_false(bms_chg_allowed(&bms));
     zassert_false(bms_dis_allowed(&bms));
+    zassert_equal(BMS_STATE_SHUTDOWN, bms.state);
+    zassert_equal(-EIO, bms.last_fault_errno);
+    zassert_equal(0, bms.last_shutdown_errno);
     zassert_equal(0U, storage_save_count);
 }
 

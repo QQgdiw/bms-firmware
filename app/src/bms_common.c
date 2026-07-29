@@ -53,6 +53,8 @@ void bms_init_runtime(struct bms_context *bms)
     bms->warning_flags = 0U;
     bms->thermal_recovery_ms = 0U;
     bms->temperatures_fresh = false;
+    bms->last_fault_errno = 0;
+    bms->last_shutdown_errno = 0;
     atomic_clear(&bms->thermal_clear_requested);
 }
 
@@ -141,31 +143,53 @@ void bms_init_config(struct bms_context *bms, enum bms_cell_type type, float nom
     bms->ic_conf.alert_mask = BMS_ERR_ALL;
 }
 
+static bool set_switches_checked(struct bms_context *bms, uint8_t switches, bool enable)
+{
+    int ret = bms_ic_set_switches(bms->ic_dev, switches, enable);
+
+    if (ret < 0) {
+        LOG_ERR("Power path command failed (switches 0x%02x, enable %d, err %d)",
+                switches, enable, ret);
+        (void)bms_fail_closed(bms, BMS_ERR_POWER_PATH_FAILURE, ret);
+        return false;
+    }
+
+    return true;
+}
+
 __weak void bms_state_machine(struct bms_context *bms)
 {
     switch (bms->state) {
         case BMS_STATE_OFF:
             if (bms_dis_allowed(bms)) {
-                bms_ic_set_switches(bms->ic_dev, BMS_SWITCH_DIS, true);
+                if (!set_switches_checked(bms, BMS_SWITCH_DIS, true)) {
+                    break;
+                }
                 bms->state = BMS_STATE_DIS;
                 LOG_INF("OFF -> DIS (error flags: 0x%08x)", bms->ic_data.error_flags);
             }
             else if (bms_chg_allowed(bms)) {
-                bms_ic_set_switches(bms->ic_dev, BMS_SWITCH_CHG, true);
+                if (!set_switches_checked(bms, BMS_SWITCH_CHG, true)) {
+                    break;
+                }
                 bms->state = BMS_STATE_CHG;
                 LOG_INF("OFF -> CHG (error flags: 0x%08x)", bms->ic_data.error_flags);
             }
             break;
         case BMS_STATE_CHG:
             if (!bms_chg_allowed(bms)) {
-                bms_ic_set_switches(bms->ic_dev, BMS_SWITCH_CHG, false);
-                /* DIS switch may be on on because of ideal diode control */
-                bms_ic_set_switches(bms->ic_dev, BMS_SWITCH_DIS, false);
+                /* DIS switch may be on because of ideal diode control */
+                if (!set_switches_checked(bms, BMS_SWITCH_CHG | BMS_SWITCH_DIS,
+                                          false)) {
+                    break;
+                }
                 bms->state = BMS_STATE_OFF;
                 LOG_INF("CHG -> OFF (error flags: 0x%08x)", bms->ic_data.error_flags);
             }
             else if (bms_dis_allowed(bms)) {
-                bms_ic_set_switches(bms->ic_dev, BMS_SWITCH_DIS, true);
+                if (!set_switches_checked(bms, BMS_SWITCH_DIS, true)) {
+                    break;
+                }
                 bms->state = BMS_STATE_NORMAL;
                 LOG_INF("CHG -> NORMAL (error flags: 0x%08x)", bms->ic_data.error_flags);
             }
@@ -173,24 +197,28 @@ __weak void bms_state_machine(struct bms_context *bms)
             else {
                 /* ideal diode control for discharge MOSFET (with hysteresis) */
                 if (bms->ic_data.current > 0.5F) {
-                    bms_ic_set_switches(bms->ic_dev, BMS_SWITCH_DIS, true);
+                    (void)set_switches_checked(bms, BMS_SWITCH_DIS, true);
                 }
                 else if (bms->ic_data.current < 0.1F) {
-                    bms_ic_set_switches(bms->ic_dev, BMS_SWITCH_DIS, false);
+                    (void)set_switches_checked(bms, BMS_SWITCH_DIS, false);
                 }
             }
 #endif
             break;
         case BMS_STATE_DIS:
             if (!bms_dis_allowed(bms)) {
-                bms_ic_set_switches(bms->ic_dev, BMS_SWITCH_DIS, false);
                 /* CHG_FET may be on because of ideal diode control */
-                bms_ic_set_switches(bms->ic_dev, BMS_SWITCH_CHG, false);
+                if (!set_switches_checked(bms, BMS_SWITCH_DIS | BMS_SWITCH_CHG,
+                                          false)) {
+                    break;
+                }
                 bms->state = BMS_STATE_OFF;
                 LOG_INF("DIS -> OFF (error flags: 0x%08x)", bms->ic_data.error_flags);
             }
             else if (bms_chg_allowed(bms)) {
-                bms_ic_set_switches(bms->ic_dev, BMS_SWITCH_CHG, true);
+                if (!set_switches_checked(bms, BMS_SWITCH_CHG, true)) {
+                    break;
+                }
                 bms->state = BMS_STATE_NORMAL;
                 LOG_INF("DIS -> NORMAL (error flags: 0x%08x)", bms->ic_data.error_flags);
             }
@@ -198,22 +226,35 @@ __weak void bms_state_machine(struct bms_context *bms)
             else {
                 /* ideal diode control for charge MOSFET (with hysteresis) */
                 if (bms->ic_data.current < -0.5F) {
-                    bms_ic_set_switches(bms->ic_dev, BMS_SWITCH_CHG, true);
+                    (void)set_switches_checked(bms, BMS_SWITCH_CHG, true);
                 }
                 else if (bms->ic_data.current > -0.1F) {
-                    bms_ic_set_switches(bms->ic_dev, BMS_SWITCH_CHG, false);
+                    (void)set_switches_checked(bms, BMS_SWITCH_CHG, false);
                 }
             }
 #endif
             break;
         case BMS_STATE_NORMAL:
-            if (!bms_dis_allowed(bms)) {
-                bms_ic_set_switches(bms->ic_dev, BMS_SWITCH_DIS, false);
+            if (!bms_dis_allowed(bms) && !bms_chg_allowed(bms)) {
+                if (!set_switches_checked(bms, BMS_SWITCH_DIS | BMS_SWITCH_CHG,
+                                          false)) {
+                    break;
+                }
+                bms->state = BMS_STATE_OFF;
+                LOG_INF("NORMAL -> OFF (error flags: 0x%08x)",
+                        bms->ic_data.error_flags);
+            }
+            else if (!bms_dis_allowed(bms)) {
+                if (!set_switches_checked(bms, BMS_SWITCH_DIS, false)) {
+                    break;
+                }
                 bms->state = BMS_STATE_CHG;
                 LOG_INF("NORMAL -> CHG (error flags: 0x%08x)", bms->ic_data.error_flags);
             }
             else if (!bms_chg_allowed(bms)) {
-                bms_ic_set_switches(bms->ic_dev, BMS_SWITCH_CHG, false);
+                if (!set_switches_checked(bms, BMS_SWITCH_CHG, false)) {
+                    break;
+                }
                 bms->state = BMS_STATE_DIS;
                 LOG_INF("NORMAL -> DIS (error flags: 0x%08x)", bms->ic_data.error_flags);
             }
@@ -236,8 +277,21 @@ int bms_shutdown(struct bms_context *bms)
     ret = bms_ic_set_switches(bms->ic_dev, BMS_SWITCH_DIS, false);
     chg_ret = bms_ic_set_switches(bms->ic_dev, BMS_SWITCH_CHG, false);
     bms->state = BMS_STATE_SHUTDOWN;
+    bms->last_shutdown_errno = ret < 0 ? ret : chg_ret;
 
-    return ret < 0 ? ret : chg_ret;
+    return bms->last_shutdown_errno;
+}
+
+int bms_fail_closed(struct bms_context *bms, uint32_t error_flag, int fault_errno)
+{
+    if (bms == NULL || fault_errno >= 0) {
+        return -EINVAL;
+    }
+
+    bms->latched_error_flags |= error_flag;
+    bms->last_fault_errno = fault_errno;
+
+    return bms_shutdown(bms);
 }
 
 bool bms_chg_error(uint32_t error_flags)
@@ -246,7 +300,8 @@ bool bms_chg_error(uint32_t error_flags)
            & (BMS_ERR_CELL_OVERVOLTAGE | BMS_ERR_CHG_OVERCURRENT | BMS_ERR_OPEN_WIRE
               | BMS_ERR_CHG_UNDERTEMP | BMS_ERR_CHG_OVERTEMP | BMS_ERR_INT_OVERTEMP
               | BMS_ERR_CELL_FAILURE | BMS_ERR_CHG_OFF | BMS_ERR_FET_OVERTEMP
-              | BMS_ERR_TEMP_SENSOR_FAILURE | BMS_ERR_TEMP_CONFIG_FAILURE);
+              | BMS_ERR_TEMP_SENSOR_FAILURE | BMS_ERR_TEMP_CONFIG_FAILURE
+              | BMS_ERR_POWER_PATH_FAILURE);
 }
 
 bool bms_dis_error(uint32_t error_flags)
@@ -256,7 +311,7 @@ bool bms_dis_error(uint32_t error_flags)
               | BMS_ERR_OPEN_WIRE | BMS_ERR_DIS_UNDERTEMP | BMS_ERR_DIS_OVERTEMP
               | BMS_ERR_INT_OVERTEMP | BMS_ERR_CELL_FAILURE | BMS_ERR_DIS_OFF
               | BMS_ERR_FET_OVERTEMP | BMS_ERR_TEMP_SENSOR_FAILURE
-              | BMS_ERR_TEMP_CONFIG_FAILURE);
+              | BMS_ERR_TEMP_CONFIG_FAILURE | BMS_ERR_POWER_PATH_FAILURE);
 }
 
 uint32_t bms_effective_error_flags(const struct bms_context *bms)
@@ -419,6 +474,7 @@ int bms_startup_configure(struct bms_context *bms)
     ret = bms_shutdown(bms);
     if (ret < 0) {
         bms->latched_error_flags |= BMS_ERR_TEMP_CONFIG_FAILURE;
+        bms->last_fault_errno = ret;
         return ret;
     }
 
@@ -429,8 +485,7 @@ int bms_startup_configure(struct bms_context *bms)
     }
 
     if (ret < 0) {
-        (void)bms_shutdown(bms);
-        bms->latched_error_flags |= BMS_ERR_TEMP_CONFIG_FAILURE;
+        (void)bms_fail_closed(bms, BMS_ERR_TEMP_CONFIG_FAILURE, ret);
         return ret;
     }
 
@@ -449,8 +504,8 @@ int bms_startup(struct bms_context *bms)
 
     ret = bms_ic_set_mode(bms->ic_dev, BMS_IC_MODE_ACTIVE);
     if (ret < 0) {
-        bms->latched_error_flags |= BMS_ERR_TEMP_CONFIG_FAILURE;
-        shutdown_ret = bms_shutdown(bms);
+        shutdown_ret =
+            bms_fail_closed(bms, BMS_ERR_TEMP_CONFIG_FAILURE, ret);
         return shutdown_ret < 0 ? shutdown_ret : ret;
     }
 

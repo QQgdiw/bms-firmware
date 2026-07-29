@@ -559,7 +559,7 @@ int data_objects_update_conf(enum thingset_callback_reason reason,
                                                      configure_mask);
         restore_conf_transaction(&before);
         if (rollback_ret < 0) {
-            bms.latched_error_flags |= BMS_ERR_TEMP_CONFIG_FAILURE;
+            (void)bms_fail_closed(&bms, BMS_ERR_TEMP_CONFIG_FAILURE, ret);
             return rollback_ret;
         }
 

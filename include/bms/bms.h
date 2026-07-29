@@ -106,6 +106,10 @@ struct bms_context
     bool temperatures_fresh;
     /** Cross-thread request consumed only by the temperature update boundary. */
     atomic_t thermal_clear_requested;
+    /** Original errno that initiated the most recent fail-closed transition. */
+    int32_t last_fault_errno;
+    /** Result of the most recent checked power-path shutdown command. */
+    int32_t last_shutdown_errno;
 };
 
 /**
@@ -141,6 +145,16 @@ void bms_state_machine(struct bms_context *bms);
  *          FET readback confirmation.
  */
 int bms_shutdown(struct bms_context *bms);
+
+/**
+ * Latch a fatal software error and enter the checked shutdown path.
+ *
+ * @param bms BMS context.
+ * @param error_flag Software error flag identifying the failed operation.
+ * @param fault_errno Original negative errno that initiated fail-closed handling.
+ * @return Result of commanding both power paths off.
+ */
+int bms_fail_closed(struct bms_context *bms, uint32_t error_flag, int fault_errno);
 
 /**
  * Update SOC based on most recent current measurement
