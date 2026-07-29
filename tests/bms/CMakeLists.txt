@@ -7,6 +7,8 @@ project(bms_common_test)
 
 FILE(GLOB app_sources src/*.c)
 target_sources(app PRIVATE ${app_sources})
+target_compile_definitions(app PRIVATE FIRMWARE_VERSION_ID="test")
 
 target_sources(app PRIVATE ../../app/src/bms_common.c)
 target_sources(app PRIVATE ../../app/src/temp_monitor.c)
+target_sources(app PRIVATE ../../app/src/data_objects.c)

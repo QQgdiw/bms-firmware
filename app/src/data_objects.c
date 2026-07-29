@@ -45,6 +45,98 @@ static uint16_t temp_config_schema_version;
 static uint32_t effective_error_flags;
 static bool thermal_shutdown_latched;
 
+struct temperature_config_snapshot {
+    struct bms_temp_monitor_config monitor_config;
+    struct bms_ic_conf ic_config;
+    bool valid;
+};
+
+static struct temperature_config_snapshot last_known_good_temp_config;
+static struct temperature_config_snapshot staged_temp_config;
+
+static void copy_legacy_ic_temperature_config(struct bms_ic_conf *destination,
+                                              const struct bms_ic_conf *source)
+{
+    destination->dis_ot_limit = source->dis_ot_limit;
+    destination->dis_ut_limit = source->dis_ut_limit;
+    destination->chg_ot_limit = source->chg_ot_limit;
+    destination->chg_ut_limit = source->chg_ut_limit;
+    destination->temp_limit_hyst = source->temp_limit_hyst;
+}
+
+static void copy_ic_temperature_config(struct bms_ic_conf *destination,
+                                       const struct bms_ic_conf *source)
+{
+    copy_legacy_ic_temperature_config(destination, source);
+    destination->fet_ot_limit = source->fet_ot_limit;
+    destination->fet_ot_recovery = source->fet_ot_recovery;
+    destination->fet_ot_delay_s = source->fet_ot_delay_s;
+}
+
+static void capture_temperature_config(struct temperature_config_snapshot *snapshot)
+{
+    snapshot->monitor_config = bms.temp_monitor.config;
+    snapshot->ic_config = bms.ic_conf;
+    snapshot->valid = true;
+}
+
+static void restore_temperature_config(const struct temperature_config_snapshot *snapshot)
+{
+    bms.temp_monitor.config = snapshot->monitor_config;
+    copy_ic_temperature_config(&bms.ic_conf, &snapshot->ic_config);
+}
+
+static bool is_temperature_config_object(const struct thingset_data_object *obj)
+{
+    if (obj == NULL) {
+        return false;
+    }
+
+    switch (obj->id) {
+    case APP_ID_CONF_DIS_MAX_TEMP:
+    case APP_ID_CONF_DIS_MIN_TEMP:
+    case APP_ID_CONF_CHG_MAX_TEMP:
+    case APP_ID_CONF_CHG_MIN_TEMP:
+    case APP_ID_CONF_TEMP_HYST:
+    case APP_ID_CONF_EXT_TEMP_WARN:
+    case APP_ID_CONF_EXT_TEMP_RECOVER:
+    case APP_ID_CONF_FET_OT_LIMIT:
+    case APP_ID_CONF_FET_OT_RECOVERY:
+    case APP_ID_CONF_FET_OT_DELAY:
+        return true;
+    default:
+        return false;
+    }
+}
+
+__weak int data_objects_bms_ic_configure(const struct device *dev, struct bms_ic_conf *conf,
+                                         uint32_t flags)
+{
+    return bms_ic_configure(dev, conf, flags);
+}
+
+__weak void data_objects_storage_save_queued(bool force)
+{
+#ifdef CONFIG_THINGSET_STORAGE
+    thingset_storage_save_queued(force);
+#else
+    ARG_UNUSED(force);
+#endif
+}
+
+int data_objects_capture_temperature_config(void)
+{
+    int ret = bms_validate_temperature_config(&bms);
+
+    if (ret != 0) {
+        return ret;
+    }
+
+    capture_temperature_config(&last_known_good_temp_config);
+    staged_temp_config = last_known_good_temp_config;
+    return 0;
+}
+
 /**
  * ThingSet data objects (see https://github.com/ThingSet)
  */
@@ -94,23 +186,27 @@ THINGSET_ADD_ITEM_UINT16(APP_ID_CONF, APP_ID_CONF_TEMP_SCHEMA_VERSION, "sTempSch
                          TS_SUBSET_NVM);
 
 THINGSET_ADD_ITEM_FLOAT(APP_ID_CONF, APP_ID_CONF_EXT_TEMP_WARN, "sExtTempWarn_degC",
-                        &bms.temp_monitor.config.warn_degC, 1, THINGSET_ANY_R | THINGSET_ANY_W,
+                        &staged_temp_config.monitor_config.warn_degC, 1,
+                        THINGSET_ANY_R | THINGSET_ANY_W,
                         TS_SUBSET_NVM);
 
 THINGSET_ADD_ITEM_FLOAT(APP_ID_CONF, APP_ID_CONF_EXT_TEMP_RECOVER, "sExtTempRecover_degC",
-                        &bms.temp_monitor.config.recover_degC, 1,
+                        &staged_temp_config.monitor_config.recover_degC, 1,
                         THINGSET_ANY_R | THINGSET_ANY_W, TS_SUBSET_NVM);
 
 THINGSET_ADD_ITEM_FLOAT(APP_ID_CONF, APP_ID_CONF_FET_OT_LIMIT, "sFetOTLimit_degC",
-                        &bms.ic_conf.fet_ot_limit, 1, THINGSET_ANY_R | THINGSET_ANY_W,
+                        &staged_temp_config.ic_config.fet_ot_limit, 1,
+                        THINGSET_ANY_R | THINGSET_ANY_W,
                         TS_SUBSET_NVM);
 
 THINGSET_ADD_ITEM_FLOAT(APP_ID_CONF, APP_ID_CONF_FET_OT_RECOVERY, "sFetOTRecovery_degC",
-                        &bms.ic_conf.fet_ot_recovery, 1, THINGSET_ANY_R | THINGSET_ANY_W,
+                        &staged_temp_config.ic_config.fet_ot_recovery, 1,
+                        THINGSET_ANY_R | THINGSET_ANY_W,
                         TS_SUBSET_NVM);
 
 THINGSET_ADD_ITEM_UINT8(APP_ID_CONF, APP_ID_CONF_FET_OT_DELAY, "sFetOTDelay_s",
-                        &bms.ic_conf.fet_ot_delay_s, THINGSET_ANY_R | THINGSET_ANY_W,
+                        &staged_temp_config.ic_config.fet_ot_delay_s,
+                        THINGSET_ANY_R | THINGSET_ANY_W,
                         TS_SUBSET_NVM);
 
 // current limits
@@ -142,23 +238,28 @@ THINGSET_ADD_ITEM_UINT32(APP_ID_CONF, APP_ID_CONF_CHG_OVERCURRENT_DELAY, "sChgOv
 // temperature limits
 
 THINGSET_ADD_ITEM_FLOAT(APP_ID_CONF, APP_ID_CONF_DIS_MAX_TEMP, "sDisMaxTemp_degC",
-                        &bms.ic_conf.dis_ot_limit, 1, THINGSET_ANY_R | THINGSET_ANY_W,
+                        &staged_temp_config.ic_config.dis_ot_limit, 1,
+                        THINGSET_ANY_R | THINGSET_ANY_W,
                         TS_SUBSET_NVM);
 
 THINGSET_ADD_ITEM_FLOAT(APP_ID_CONF, APP_ID_CONF_DIS_MIN_TEMP, "sDisMinTemp_degC",
-                        &bms.ic_conf.dis_ut_limit, 1, THINGSET_ANY_R | THINGSET_ANY_W,
+                        &staged_temp_config.ic_config.dis_ut_limit, 1,
+                        THINGSET_ANY_R | THINGSET_ANY_W,
                         TS_SUBSET_NVM);
 
 THINGSET_ADD_ITEM_FLOAT(APP_ID_CONF, APP_ID_CONF_CHG_MAX_TEMP, "sChgMaxTemp_degC",
-                        &bms.ic_conf.chg_ot_limit, 1, THINGSET_ANY_R | THINGSET_ANY_W,
+                        &staged_temp_config.ic_config.chg_ot_limit, 1,
+                        THINGSET_ANY_R | THINGSET_ANY_W,
                         TS_SUBSET_NVM);
 
 THINGSET_ADD_ITEM_FLOAT(APP_ID_CONF, APP_ID_CONF_CHG_MIN_TEMP, "sChgMinTemp_degC",
-                        &bms.ic_conf.chg_ut_limit, 1, THINGSET_ANY_R | THINGSET_ANY_W,
+                        &staged_temp_config.ic_config.chg_ut_limit, 1,
+                        THINGSET_ANY_R | THINGSET_ANY_W,
                         TS_SUBSET_NVM);
 
 THINGSET_ADD_ITEM_FLOAT(APP_ID_CONF, APP_ID_CONF_TEMP_HYST, "sTempLimitHysteresis_degC",
-                        &bms.ic_conf.temp_limit_hyst, 1, THINGSET_ANY_R | THINGSET_ANY_W,
+                        &staged_temp_config.ic_config.temp_limit_hyst, 1,
+                        THINGSET_ANY_R | THINGSET_ANY_W,
                         TS_SUBSET_NVM);
 
 // voltage limits
@@ -325,31 +426,62 @@ int data_objects_update_conf(enum thingset_callback_reason reason,
                              const struct thingset_data_object *obj)
 {
     if (reason == THINGSET_CALLBACK_POST_WRITE) {
-        uint32_t config_flags = BMS_IC_CONF_ALL;
-        int ret = bms_validate_temperature_config(&bms);
+        int ret;
 
-        if (ret != 0) {
-            bms_temp_config_migrate(&bms, 0U);
-            return ret;
+        if (is_temperature_config_object(obj)) {
+            struct bms_context validation_context = {0};
+            struct bms_ic_conf staged_ic_config;
+            struct bms_ic_conf rollback_ic_config;
+            int rollback_ret;
+
+            if (!last_known_good_temp_config.valid) {
+                return -EACCES;
+            }
+
+            validation_context.temp_monitor.config = staged_temp_config.monitor_config;
+            validation_context.ic_conf = staged_temp_config.ic_config;
+            ret = bms_validate_temperature_config(&validation_context);
+            if (ret != 0) {
+                staged_temp_config = last_known_good_temp_config;
+                return ret;
+            }
+
+            staged_ic_config = bms.ic_conf;
+            copy_ic_temperature_config(&staged_ic_config, &staged_temp_config.ic_config);
+            ret = data_objects_bms_ic_configure(bms.ic_dev, &staged_ic_config,
+                                                BMS_IC_CONF_TEMP_LIMITS);
+            if (ret < 0) {
+                staged_temp_config = last_known_good_temp_config;
+                rollback_ic_config = bms.ic_conf;
+                rollback_ret = data_objects_bms_ic_configure(
+                    bms.ic_dev, &rollback_ic_config, BMS_IC_CONF_TEMP_LIMITS);
+                if (rollback_ret < 0) {
+                    bms.latched_error_flags |= BMS_ERR_TEMP_CONFIG_FAILURE;
+                    return rollback_ret;
+                }
+
+                return ret;
+            }
+
+            bms.temp_monitor.config = staged_temp_config.monitor_config;
+            copy_ic_temperature_config(&bms.ic_conf, &staged_ic_config);
+            capture_temperature_config(&last_known_good_temp_config);
+            staged_temp_config = last_known_good_temp_config;
+        }
+        else {
+            ret = bms_validate_temperature_config(&bms);
+            if (ret != 0) {
+                return ret;
+            }
+
+            ret = data_objects_bms_ic_configure(bms.ic_dev, &bms.ic_conf,
+                                                BMS_IC_CONF_ALL);
+            if (ret < 0) {
+                return ret;
+            }
         }
 
-        if (obj != NULL &&
-            (obj->id == APP_ID_CONF_EXT_TEMP_WARN ||
-             obj->id == APP_ID_CONF_EXT_TEMP_RECOVER ||
-             obj->id == APP_ID_CONF_FET_OT_LIMIT ||
-             obj->id == APP_ID_CONF_FET_OT_RECOVERY ||
-             obj->id == APP_ID_CONF_FET_OT_DELAY)) {
-            config_flags = BMS_IC_CONF_TEMP_LIMITS;
-        }
-
-        ret = bms_ic_configure(bms.ic_dev, &bms.ic_conf, config_flags);
-        if (ret < 0) {
-            return ret;
-        }
-
-#ifdef CONFIG_THINGSET_STORAGE
-        thingset_storage_save_queued(true);
-#endif
+        data_objects_storage_save_queued(true);
     }
     return 0;
 }
@@ -367,29 +499,48 @@ int data_objects_update_meas(enum thingset_callback_reason reason,
     return 0;
 }
 
-static int data_objects_migrate_temperature_config(void)
+int data_objects_migrate_temperature_config(void)
 {
     bool save_migrated_config = temp_config_schema_version != BMS_TEMP_CONFIG_VERSION;
-    int ret = bms_temp_config_migrate(&bms, temp_config_schema_version);
+    int ret;
 
-    if (ret != 0) {
-        ret = bms_temp_config_migrate(&bms, 0U);
-        save_migrated_config = true;
+    if (!save_migrated_config) {
+        restore_temperature_config(&staged_temp_config);
+        ret = bms_validate_temperature_config(&bms);
+        if (ret != 0) {
+            save_migrated_config = true;
+        }
     }
+
+    if (save_migrated_config) {
+        copy_legacy_ic_temperature_config(&bms.ic_conf, &staged_temp_config.ic_config);
+        ret = bms_temp_config_migrate(&bms, 0U);
+        if (ret != 0) {
+            return ret;
+        }
+        capture_temperature_config(&staged_temp_config);
+    }
+
+    temp_config_schema_version = BMS_TEMP_CONFIG_VERSION;
+    ret = data_objects_capture_temperature_config();
     if (ret != 0) {
         return ret;
     }
 
-    temp_config_schema_version = BMS_TEMP_CONFIG_VERSION;
-#ifdef CONFIG_THINGSET_STORAGE
     if (save_migrated_config) {
-        thingset_storage_save_queued(true);
+        data_objects_storage_save_queued(true);
     }
-#endif
 
     return 0;
 }
 
+static int data_objects_init_temperature_staging(void)
+{
+    capture_temperature_config(&staged_temp_config);
+    return 0;
+}
+
+SYS_INIT(data_objects_init_temperature_staging, APPLICATION, 1);
 SYS_INIT(data_objects_migrate_temperature_config, APPLICATION, 41);
 
 int32_t bat_preset(enum bms_cell_type type)
@@ -398,13 +549,14 @@ int32_t bat_preset(enum bms_cell_type type)
 
     bms_init_config(&bms, type, new_capacity);
 
-    ret = bms_ic_configure(bms.ic_dev, &bms.ic_conf, BMS_IC_CONF_ALL);
+    ret = data_objects_bms_ic_configure(bms.ic_dev, &bms.ic_conf, BMS_IC_CONF_ALL);
 
-#ifdef CONFIG_THINGSET_STORAGE
     if (ret > 0) {
-        thingset_storage_save_queued(true);
+        if (data_objects_capture_temperature_config() != 0) {
+            return -EINVAL;
+        }
+        data_objects_storage_save_queued(true);
     }
-#endif
 
     // Always return 1 in case of success, as the flags returned by bms_ic_configure can be
     // confusing for end users in the App. Actually applied config can be retrieved via ThingSet.

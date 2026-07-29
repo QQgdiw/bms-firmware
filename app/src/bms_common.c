@@ -237,7 +237,7 @@ bool bms_chg_error(uint32_t error_flags)
            & (BMS_ERR_CELL_OVERVOLTAGE | BMS_ERR_CHG_OVERCURRENT | BMS_ERR_OPEN_WIRE
               | BMS_ERR_CHG_UNDERTEMP | BMS_ERR_CHG_OVERTEMP | BMS_ERR_INT_OVERTEMP
               | BMS_ERR_CELL_FAILURE | BMS_ERR_CHG_OFF | BMS_ERR_FET_OVERTEMP
-              | BMS_ERR_TEMP_SENSOR_FAILURE);
+              | BMS_ERR_TEMP_SENSOR_FAILURE | BMS_ERR_TEMP_CONFIG_FAILURE);
 }
 
 bool bms_dis_error(uint32_t error_flags)
@@ -246,7 +246,8 @@ bool bms_dis_error(uint32_t error_flags)
            & (BMS_ERR_CELL_UNDERVOLTAGE | BMS_ERR_SHORT_CIRCUIT | BMS_ERR_DIS_OVERCURRENT
               | BMS_ERR_OPEN_WIRE | BMS_ERR_DIS_UNDERTEMP | BMS_ERR_DIS_OVERTEMP
               | BMS_ERR_INT_OVERTEMP | BMS_ERR_CELL_FAILURE | BMS_ERR_DIS_OFF
-              | BMS_ERR_FET_OVERTEMP | BMS_ERR_TEMP_SENSOR_FAILURE);
+              | BMS_ERR_FET_OVERTEMP | BMS_ERR_TEMP_SENSOR_FAILURE
+              | BMS_ERR_TEMP_CONFIG_FAILURE);
 }
 
 uint32_t bms_effective_error_flags(const struct bms_context *bms)
@@ -382,6 +383,8 @@ int bms_validate_temperature_config(const struct bms_context *bms)
     }
 
     if (!isfinite(bms->ic_conf.fet_ot_limit) || !isfinite(bms->ic_conf.fet_ot_recovery) ||
+        truncf(bms->ic_conf.fet_ot_limit) != bms->ic_conf.fet_ot_limit ||
+        truncf(bms->ic_conf.fet_ot_recovery) != bms->ic_conf.fet_ot_recovery ||
         bms->ic_conf.fet_ot_limit < 80.0F || bms->ic_conf.fet_ot_limit > 120.0F ||
         bms->ic_conf.fet_ot_recovery < 60.0F ||
         bms->ic_conf.fet_ot_recovery > bms->ic_conf.fet_ot_limit - 10.0F ||

@@ -120,6 +120,16 @@ int data_objects_update_meas(enum thingset_callback_reason reason,
                              const struct thingset_data_object *obj);
 
 /**
+ * Validate and store the current temperature configuration as the rollback baseline.
+ */
+int data_objects_capture_temperature_config(void);
+
+/**
+ * Apply the stored temperature schema, preserving legacy temperature settings during migration.
+ */
+int data_objects_migrate_temperature_config(void);
+
+/**
  * Callback function to apply preset parameters for NMC type via ThingSet
  */
 int32_t bat_preset_nmc();

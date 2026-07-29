@@ -43,7 +43,8 @@ extern "C" {
 #define BMS_ERR_CHG_OFF             BIT(13) ///< Charge FET is off even though it should be on
 #define BMS_ERR_FET_OVERTEMP        BIT(14) ///< MOSFET temperature above limit
 #define BMS_ERR_TEMP_SENSOR_FAILURE BIT(15) ///< On-board temperature sensor failure
-#define BMS_ERR_ALL                 GENMASK(15, 0)
+#define BMS_ERR_TEMP_CONFIG_FAILURE BIT(16) ///< Temperature protection IC state is unknown
+#define BMS_ERR_ALL                 GENMASK(15, 0) ///< BMS IC hardware alert mask
 
 #ifdef __cplusplus
 }
