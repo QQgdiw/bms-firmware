@@ -20,6 +20,8 @@ LOG_MODULE_REGISTER(bms, CONFIG_LOG_DEFAULT_LEVEL);
 #define BMS_THERMAL_RECOVERY_DEGC      80.0F
 #define BMS_THERMAL_RECOVERY_CURRENT_A 1.0F
 #define BMS_THERMAL_RECOVERY_TIME_MS   30000U
+/* Permit one missed nominal poll; longer fresh-sample gaps break continuity. */
+#define BMS_THERMAL_MAX_FRESH_GAP_MS   (2U * CONFIG_BMS_IC_POLLING_INTERVAL_MS)
 
 static const float ocv_lfp[NUM_OCV_POINTS] = {
     3.392F, 3.314F, 3.309F, 3.308F, 3.304F, 3.296F, 3.283F, 3.275F, 3.271F, 3.268F, 3.265F,
@@ -104,6 +106,11 @@ void bms_init_runtime(struct bms_context *bms)
     bms->latched_error_flags = 0U;
     bms->warning_flags = 0U;
     bms->thermal_recovery_ms = 0U;
+    bms->last_temperature_update_ms = 0U;
+    bms->thermal_recovery_start_ms = 0U;
+    bms->has_temperature_update_timestamp = false;
+    bms->last_temperature_sample_fresh = false;
+    bms->thermal_recovery_tracking = false;
     atomic_clear(&bms->thermal_clear_rejected_reasons);
     bms->temperatures_fresh = false;
     bms->last_fault_errno = 0;
@@ -365,7 +372,7 @@ static void process_shutdown_command(struct bms_context *bms)
 }
 
 int bms_process_measurement_cycle(struct bms_context *bms, int acquisition_result,
-                                  uint32_t elapsed_ms)
+                                  uint32_t now_ms)
 {
     int fault_errno;
 
@@ -374,7 +381,7 @@ int bms_process_measurement_cycle(struct bms_context *bms, int acquisition_resul
     }
 
     process_shutdown_command(bms);
-    bms_temperature_update(bms, acquisition_result == 0, elapsed_ms);
+    bms_temperature_update(bms, acquisition_result == 0, now_ms);
 
     if (bms->latched_error_flags & BMS_ERR_COMMUNICATION_FAILURE) {
         return -ESHUTDOWN;
@@ -520,21 +527,26 @@ static bool thermal_recovery_eligible(const struct bms_context *bms)
            == 0U;
 }
 
-static uint32_t add_elapsed_saturated(uint32_t total, uint32_t elapsed)
+void bms_temperature_update(struct bms_context *bms, bool temperatures_fresh,
+                            uint32_t now_ms)
 {
-    if (UINT32_MAX - total < elapsed) {
-        return UINT32_MAX;
+    uint32_t sample_gap_ms = 0U;
+    bool continuous_fresh = false;
+
+    if (bms->has_temperature_update_timestamp) {
+        sample_gap_ms = now_ms - bms->last_temperature_update_ms;
+        continuous_fresh =
+            temperatures_fresh && bms->last_temperature_sample_fresh
+            && sample_gap_ms <= BMS_THERMAL_MAX_FRESH_GAP_MS;
     }
 
-    return total + elapsed;
-}
-
-void bms_temperature_update(struct bms_context *bms, bool temperatures_fresh,
-                            uint32_t elapsed_ms)
-{
+    bms->last_temperature_update_ms = now_ms;
+    bms->has_temperature_update_timestamp = true;
+    bms->last_temperature_sample_fresh = temperatures_fresh;
     bms->temperatures_fresh = temperatures_fresh;
     bms_temp_monitor_update(&bms->temp_monitor, bms->ic_data.cell_temps,
-                            bms->ic_data.used_thermistors, temperatures_fresh, elapsed_ms);
+                            bms->ic_data.used_thermistors, temperatures_fresh,
+                            continuous_fresh ? sample_gap_ms : 0U);
     bms->warning_flags =
         bms->temp_monitor.overtemp_mask | bms->temp_monitor.disconnected_latched_mask;
 
@@ -547,10 +559,19 @@ void bms_temperature_update(struct bms_context *bms, bool temperatures_fresh,
     }
 
     if (thermal_recovery_eligible(bms)) {
-        bms->thermal_recovery_ms =
-            add_elapsed_saturated(bms->thermal_recovery_ms, elapsed_ms);
+        if (!bms->thermal_recovery_tracking || !continuous_fresh) {
+            bms->thermal_recovery_tracking = true;
+            bms->thermal_recovery_start_ms = now_ms;
+            bms->thermal_recovery_ms = 0U;
+        }
+        else if (bms->thermal_recovery_ms < BMS_THERMAL_RECOVERY_TIME_MS) {
+            bms->thermal_recovery_ms =
+                MIN(now_ms - bms->thermal_recovery_start_ms,
+                    BMS_THERMAL_RECOVERY_TIME_MS);
+        }
     }
     else {
+        bms->thermal_recovery_tracking = false;
         bms->thermal_recovery_ms = 0U;
     }
 
@@ -570,6 +591,8 @@ void bms_temperature_update(struct bms_context *bms, bool temperatures_fresh,
 int bms_clear_thermal_shutdown(struct bms_context *bms)
 {
     if (!thermal_recovery_eligible(bms)) {
+        bms->thermal_recovery_tracking = false;
+        bms->thermal_recovery_start_ms = 0U;
         bms->thermal_recovery_ms = 0U;
         return -EBUSY;
     }
@@ -580,6 +603,8 @@ int bms_clear_thermal_shutdown(struct bms_context *bms)
 
     bms->latched_error_flags &=
         ~(BMS_ERR_FET_OVERTEMP | BMS_ERR_TEMP_SENSOR_FAILURE);
+    bms->thermal_recovery_tracking = false;
+    bms->thermal_recovery_start_ms = 0U;
     bms->thermal_recovery_ms = 0U;
 
     return 0;

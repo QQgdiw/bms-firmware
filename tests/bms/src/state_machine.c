@@ -71,16 +71,7 @@ void init_conf()
     bms.chg_enable = true;
     bms.dis_enable = true;
 
-    bms.latched_error_flags = 0U;
-    bms.warning_flags = 0U;
-    bms.thermal_recovery_ms = 0U;
-    bms.temperatures_fresh = false;
-    bms.last_fault_errno = 0;
-    bms.last_shutdown_errno = 0;
-    bms.has_complete_snapshot = false;
-    bms.soc_initialized = false;
-    bms.consecutive_acquisition_failures = 0U;
-    bms_temp_monitor_init(&bms.temp_monitor);
+    bms_init_runtime(&bms);
 }
 
 static void prepare_enabled_fets_for_startup_failure(void)
@@ -482,13 +473,13 @@ ZTEST(state_machine, test_thermal_shutdown_requires_manual_clear_after_30_second
     bms.ic_data.shunt_temp = 79.0F;
     bms.ic_data.current = 0.5F;
 
-    for (int i = 0; i < 29; i++) {
-        bms_temperature_update(&bms, true, 1000U);
+    for (uint32_t now_ms = 0U; now_ms < 30000U; now_ms += 1000U) {
+        bms_temperature_update(&bms, true, now_ms);
     }
     zassert_equal(-EBUSY, bms_clear_thermal_shutdown(&bms));
     zassert_true(bms.latched_error_flags & BMS_ERR_FET_OVERTEMP);
 
-    bms_temperature_update(&bms, true, 1000U);
+    bms_temperature_update(&bms, true, 30000U);
     zassert_true(bms.latched_error_flags & BMS_ERR_FET_OVERTEMP);
     zassert_equal(0, bms_clear_thermal_shutdown(&bms));
     zassert_false(bms.latched_error_flags & BMS_ERR_FET_OVERTEMP);
@@ -501,16 +492,16 @@ ZTEST(state_machine, test_thermal_recovery_rejects_hot_or_high_current_samples)
     bms.ic_data.mosfet_temp = 80.0F;
     bms.ic_data.shunt_temp = 79.0F;
     bms.ic_data.current = 0.5F;
-    bms_temperature_update(&bms, true, 30000U);
+    bms_temperature_update(&bms, true, 0U);
     zassert_equal(-EBUSY, bms_clear_thermal_shutdown(&bms));
 
     bms.ic_data.mosfet_temp = 79.0F;
     bms.ic_data.current = 1.0F;
-    bms_temperature_update(&bms, true, 30000U);
+    bms_temperature_update(&bms, true, 1000U);
     zassert_equal(-EBUSY, bms_clear_thermal_shutdown(&bms));
 
     bms.ic_data.current = -1.0F;
-    bms_temperature_update(&bms, true, 30000U);
+    bms_temperature_update(&bms, true, 2000U);
     zassert_equal(-EBUSY, bms_clear_thermal_shutdown(&bms));
 }
 
@@ -522,24 +513,78 @@ ZTEST(state_machine, test_thermal_recovery_requires_fresh_samples)
     bms.ic_data.shunt_temp = 79.0F;
     bms.ic_data.current = 0.5F;
 
-    bms_temperature_update(&bms, false, 30000U);
+    bms_temperature_update(&bms, false, 0U);
 
     zassert_equal(-EBUSY, bms_clear_thermal_shutdown(&bms));
 }
 
-ZTEST(state_machine, test_thermal_recovery_elapsed_time_saturates)
+static void prepare_eligible_thermal_recovery(void)
 {
     init_conf();
     bms.latched_error_flags = BMS_ERR_FET_OVERTEMP;
-    bms.thermal_recovery_ms = UINT32_MAX - 500U;
     bms.ic_data.mosfet_temp = 79.0F;
     bms.ic_data.shunt_temp = 79.0F;
     bms.ic_data.current = 0.5F;
+}
+
+ZTEST(state_machine, test_thermal_recovery_first_sample_does_not_credit_absolute_now)
+{
+    prepare_eligible_thermal_recovery();
+
+    bms_temperature_update(&bms, true, 100000U);
+    zassert_equal(0U, bms.thermal_recovery_ms);
+
+    bms_temperature_update(&bms, true, 101000U);
+    zassert_equal(1000U, bms.thermal_recovery_ms);
+}
+
+ZTEST(state_machine, test_thermal_recovery_catch_up_iterations_do_not_manufacture_time)
+{
+    prepare_eligible_thermal_recovery();
 
     bms_temperature_update(&bms, true, 1000U);
+    bms_temperature_update(&bms, true, 31000U);
+    for (int i = 0; i < 30; i++) {
+        bms_temperature_update(&bms, true, 31000U);
+    }
 
-    zassert_equal(UINT32_MAX, bms.thermal_recovery_ms);
-    zassert_equal(0, bms_clear_thermal_shutdown(&bms));
+    zassert_equal(0U, bms.thermal_recovery_ms);
+    zassert_equal(-EBUSY, bms_clear_thermal_shutdown(&bms));
+}
+
+ZTEST(state_machine, test_thermal_recovery_excessive_fresh_gap_restarts_interval)
+{
+    prepare_eligible_thermal_recovery();
+
+    bms_temperature_update(&bms, true, 0U);
+    bms_temperature_update(&bms, true, 1000U);
+    zassert_equal(1000U, bms.thermal_recovery_ms);
+
+    bms_temperature_update(&bms, true, 2001U);
+    zassert_equal(0U, bms.thermal_recovery_ms);
+}
+
+ZTEST(state_machine, test_thermal_recovery_stale_sample_restarts_interval)
+{
+    prepare_eligible_thermal_recovery();
+
+    bms_temperature_update(&bms, true, 0U);
+    bms_temperature_update(&bms, true, 1000U);
+    zassert_equal(1000U, bms.thermal_recovery_ms);
+
+    bms_temperature_update(&bms, false, 1500U);
+    bms_temperature_update(&bms, true, 2000U);
+    zassert_equal(0U, bms.thermal_recovery_ms);
+}
+
+ZTEST(state_machine, test_thermal_recovery_monotonic_time_handles_uint32_wrap)
+{
+    prepare_eligible_thermal_recovery();
+
+    bms_temperature_update(&bms, true, UINT32_MAX - 500U);
+    bms_temperature_update(&bms, true, 499U);
+
+    zassert_equal(1000U, bms.thermal_recovery_ms);
 }
 
 static void prepare_completed_thermal_recovery(void)
@@ -551,7 +596,9 @@ static void prepare_completed_thermal_recovery(void)
     bms.ic_data.shunt_temp = 79.0F;
     bms.ic_data.current = 0.5F;
 
-    bms_temperature_update(&bms, true, 30000U);
+    for (uint32_t now_ms = 0U; now_ms <= 30000U; now_ms += 1000U) {
+        bms_temperature_update(&bms, true, now_ms);
+    }
     zassert_equal(30000U, bms.thermal_recovery_ms);
 }
 
@@ -599,6 +646,31 @@ ZTEST(state_machine, test_clear_rechecks_temperature_freshness)
     zassert_true(bms.latched_error_flags & BMS_ERR_TEMP_SENSOR_FAILURE);
 }
 
+ZTEST(state_machine, test_successful_clear_requires_new_recovery_for_relatched_fault)
+{
+    prepare_completed_thermal_recovery();
+
+    zassert_equal(0, bms_clear_thermal_shutdown(&bms));
+    bms.latched_error_flags = BMS_ERR_FET_OVERTEMP;
+    bms_temperature_update(&bms, true, 31000U);
+
+    zassert_equal(0U, bms.thermal_recovery_ms);
+    zassert_equal(-EBUSY, bms_clear_thermal_shutdown(&bms));
+}
+
+ZTEST(state_machine, test_rejected_clear_restarts_recovery_after_conditions_return)
+{
+    prepare_completed_thermal_recovery();
+    bms.ic_data.current = 2.0F;
+
+    zassert_equal(-EBUSY, bms_clear_thermal_shutdown(&bms));
+    bms.ic_data.current = 0.0F;
+    bms_temperature_update(&bms, true, 31000U);
+
+    zassert_equal(0U, bms.thermal_recovery_ms);
+    zassert_equal(-EBUSY, bms_clear_thermal_shutdown(&bms));
+}
+
 ZTEST(state_machine, test_board_ntc_invalid_is_fatal)
 {
     init_conf();
@@ -616,12 +688,12 @@ ZTEST(state_machine, test_external_ntc_overtemp_is_warning_only)
     init_conf();
     bms.ic_data.used_thermistors = 1U;
 
-    for (int i = 0; i < 5; i++) {
-        bms_temperature_update(&bms, true, 1000U);
+    for (uint32_t now_ms = 0U; now_ms <= 5000U; now_ms += 1000U) {
+        bms_temperature_update(&bms, true, now_ms);
     }
     bms.ic_data.cell_temps[0] = 50.0F;
-    for (int i = 0; i < 4; i++) {
-        bms_temperature_update(&bms, true, 1000U);
+    for (uint32_t now_ms = 6000U; now_ms <= 9000U; now_ms += 1000U) {
+        bms_temperature_update(&bms, true, now_ms);
     }
 
     zassert_not_equal(0U, bms.warning_flags);
@@ -635,12 +707,12 @@ ZTEST(state_machine, test_external_ntc_disconnect_is_warning_only)
     init_conf();
     bms.ic_data.used_thermistors = 1U;
 
-    for (int i = 0; i < 5; i++) {
-        bms_temperature_update(&bms, true, 1000U);
+    for (uint32_t now_ms = 0U; now_ms <= 5000U; now_ms += 1000U) {
+        bms_temperature_update(&bms, true, now_ms);
     }
     bms.ic_data.cell_temps[0] = NAN;
-    for (int i = 0; i < 3; i++) {
-        bms_temperature_update(&bms, true, 1000U);
+    for (uint32_t now_ms = 6000U; now_ms <= 8000U; now_ms += 1000U) {
+        bms_temperature_update(&bms, true, now_ms);
     }
 
     zassert_not_equal(0U, bms.warning_flags);

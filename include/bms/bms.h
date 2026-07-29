@@ -138,6 +138,16 @@ struct bms_context
     uint32_t warning_flags;
     /** Time spent continuously inside the thermal recovery envelope. */
     uint32_t thermal_recovery_ms;
+    /** Monotonic timestamp of the latest temperature update attempt. */
+    uint32_t last_temperature_update_ms;
+    /** Monotonic timestamp at which the current thermal recovery interval began. */
+    uint32_t thermal_recovery_start_ms;
+    /** Whether last_temperature_update_ms contains a prior sample timestamp. */
+    bool has_temperature_update_timestamp;
+    /** Whether the immediately previous temperature sample was fresh. */
+    bool last_temperature_sample_fresh;
+    /** Whether a continuous eligible recovery interval is active. */
+    bool thermal_recovery_tracking;
     /** Blocking-condition snapshot captured for the most recent rejected clear. */
     atomic_t thermal_clear_rejected_reasons;
     /** Freshness of the on-board temperature values used for thermal recovery. */
@@ -210,12 +220,12 @@ int bms_fail_closed(struct bms_context *bms, uint32_t error_flag, int fault_errn
  *
  * @param bms BMS context.
  * @param acquisition_result Result of BMS_IC_DATA_ALL (zero on success).
- * @param elapsed_ms Nominal elapsed time supplied to temperature monitoring.
+ * @param now_ms Current monotonic timestamp in milliseconds.
  * @return 0 when the fresh snapshot was processed, the acquisition errno on
  *         failure, or -ESHUTDOWN after a communication fault has latched.
  */
 int bms_process_measurement_cycle(struct bms_context *bms, int acquisition_result,
-                                  uint32_t elapsed_ms);
+                                  uint32_t now_ms);
 
 /**
  * Update SOC based on most recent current measurement
@@ -274,10 +284,10 @@ uint32_t bms_effective_error_flags(const struct bms_context *bms);
  *
  * @param bms Pointer to BMS object.
  * @param temperatures_fresh Whether the current temperature sample was read successfully.
- * @param elapsed_ms Time elapsed since the previous update.
+ * @param now_ms Current monotonic timestamp in milliseconds.
  */
 void bms_temperature_update(struct bms_context *bms, bool temperatures_fresh,
-                            uint32_t elapsed_ms);
+                            uint32_t now_ms);
 
 /**
  * Manually clear severe thermal latches after the recovery interval.

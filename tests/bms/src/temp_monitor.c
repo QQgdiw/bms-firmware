@@ -491,8 +491,8 @@ ZTEST(temp_monitor, test_temperature_telemetry_reports_masks_aggregates_and_effe
     local.ic_data.error_flags = BMS_ERR_CELL_OVERVOLTAGE;
     local.latched_error_flags = BMS_ERR_FET_OVERTEMP;
 
-    for (unsigned int i = 0U; i < 7U; i++) {
-        bms_temperature_update(&local, true, 1000U);
+    for (uint32_t now_ms = 0U; now_ms <= 7000U; now_ms += 1000U) {
+        bms_temperature_update(&local, true, now_ms);
     }
 
     zassert_equal(BIT(0) | BIT(2) | BIT(3) | BIT(4), local.temp_monitor.present_mask);
@@ -520,6 +520,9 @@ ZTEST(temp_monitor, test_manual_clear_request_is_consumed_by_temperature_update)
     local.ic_data.current = 0.0F;
     local.latched_error_flags = BMS_ERR_FET_OVERTEMP;
 
+    for (uint32_t now_ms = 0U; now_ms <= 30000U; now_ms += 1000U) {
+        bms_temperature_update(&local, true, now_ms);
+    }
     zassert_equal(1, bms_request_thermal_shutdown_clear(&local));
     zassert_true(local.latched_error_flags & BMS_ERR_FET_OVERTEMP);
 
@@ -542,11 +545,13 @@ ZTEST(temp_monitor, test_failed_manual_clear_request_is_consumed_once)
     local.latched_error_flags = BMS_ERR_FET_OVERTEMP;
 
     zassert_equal(1, bms_request_thermal_shutdown_clear(&local));
-    bms_temperature_update(&local, true, 30000U);
+    bms_temperature_update(&local, true, 0U);
     zassert_true(local.latched_error_flags & BMS_ERR_FET_OVERTEMP);
 
     local.ic_data.current = 0.0F;
-    bms_temperature_update(&local, true, 30000U);
+    for (uint32_t now_ms = 1000U; now_ms <= 31000U; now_ms += 1000U) {
+        bms_temperature_update(&local, true, now_ms);
+    }
     zassert_true(local.latched_error_flags & BMS_ERR_FET_OVERTEMP);
 }
 

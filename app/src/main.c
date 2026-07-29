@@ -53,7 +53,7 @@ int main(void)
         }
 
         (void)bms_process_measurement_cycle(
-            &bms, err, CONFIG_BMS_IC_POLLING_INTERVAL_MS);
+            &bms, err, k_uptime_get_32());
 
         if (button_pressed_for_3s()) {
             LOG_WRN("Button pressed for 3s: shutdown...");
