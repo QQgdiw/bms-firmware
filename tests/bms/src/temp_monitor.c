@@ -83,6 +83,14 @@ ZTEST(temp_monitor, test_confirmation_boundaries_and_transients)
     bms_temp_monitor_update(&monitor, temperatures, 5U, true, 1000U);
     zassert_equal(BMS_EXT_TEMP_PRESENT, monitor.state[0]);
 
+    temperatures[0] = -40.1F;
+    update_seconds(&monitor, temperatures, true, 2U);
+    zassert_equal(BMS_EXT_TEMP_PRESENT, monitor.state[0]);
+    zassert_equal(0U, monitor.disconnected_latched_mask);
+    temperatures[0] = 25.0F;
+    bms_temp_monitor_update(&monitor, temperatures, 5U, true, 1000U);
+    zassert_equal(BMS_EXT_TEMP_PRESENT, monitor.state[0]);
+
     temperatures[0] = NAN;
     update_seconds(&monitor, temperatures, true, 3U);
     zassert_equal(BMS_EXT_TEMP_DISCONNECTED_LATCHED, monitor.state[0]);
