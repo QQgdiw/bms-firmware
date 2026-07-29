@@ -67,3 +67,12 @@
 - 当前 `BMS_ERR_FET_OVERTEMP` 已由驱动读取，但未包含在充、放电禁止掩码中；实施必须补齐并测试。
 - 设计规格：`docs/superpowers/specs/2026-07-26-bms-c1-v0.4.2-temperature-protection-design.md`。
 - 用户已复核书面规格；详细实施计划拆分为板级 DTS、BQ OTF、纯状态机、BMS 热锁存、ThingSet/NVM、启动失败关断、全量构建与低功率验收七个任务。
+
+## 2026-07-29：温度功能离线实现与验收
+
+- 完整 Twister 回归为 4/4 configurations、111/111 cases；旧的 51 cases 记录不再代表当前完整测试规模。
+- 公共 BMS IC 测试不能断言所有驱动都返回 `BMS_IC_CONF_ALL`；驱动允许只返回实际 applied flags。测试必须检查返回成功并包含当前用例必需的 flags。
+- ThingSet `Conf` 组回调的 `obj` 只代表最后一个 child，不能据此判断整组字段。温度配置采用 PRE_WRITE 整组快照、POST_WRITE 差异检测与事务回滚，并用真实 parser 的混合字段顺序测试约束。
+- 当前 west 对 Sysbuild 根目录执行 `west flash` 会要求选择单个 domain；首次烧录必须显式烧录 `mcuboot` 和 `app`，并在烧录前核对 runners 与 `0x0`/`0x10000` 地址。
+- BQ76952 `FET_CONTROL` 为 write-only。离线测试只能证明关断命令成功送达；实际 MOSFET 栅极和电流路径仍需低功率板级测量。
+- 本轮完成离线测试、四套构建和布局验证，未连接、烧录或启动实物，温度保护实物验收仍未完成。

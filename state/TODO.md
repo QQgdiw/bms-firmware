@@ -17,7 +17,7 @@
 - [x] 编写并自检温度监测与保护设计规格。
 - [x] 用户复核书面温度设计规格。
 - [x] 编写温度监测与保护详细实施计划。
-- [ ] 用户选择温度功能实施执行方式。
+- [x] 用户选择温度功能实施执行方式：顺序式子代理开发。
 
 ## 实施阶段
 
@@ -28,11 +28,14 @@
 - [x] 注册 v0.4.2 board revision 并完成 overlay/DTS/Kconfig contract 与旧 revision 回归。
 - [x] 构建上游 bms_c1@0.4.0 基线。
 - [x] 修复 BMS-C1 sysbuild MCUboot/App 地址重叠，并完成 v0.4/v0.4.2 离线构建布局回归。
-- [ ] 实现并构建 bms_c1@0.4.2。
+- [x] 实现并构建 bms_c1@0.4.2。
 - [ ] 适配 BQ76952、功率路径、显示和触摸。
   - [x] 适配 BQ76952 并联 FET、PCHG/PDSG 配置与 PCHG 阈值校验。
-  - [ ] 实现五路外接 NTC 自动识别、飞控报警和遥测。
-  - [ ] 实现 DCHG/DFETOFF 共享 OTF 硬保护与人工恢复锁存。
+  - [x] 实现五路外接 NTC 自动识别、飞控报警和遥测。
+  - [x] 实现 DCHG/DFETOFF 共享 OTF 硬保护与人工恢复锁存。
   - [ ] 适配显示和触摸。
-- [ ] 完成自动化测试。
+- [x] 完成温度功能离线自动化测试、四套构建、三版本 DTS 契约、Sysbuild 布局和调试指南。
 - [ ] 完成 USB 与实物板分阶段验证。
+  - [ ] 显式烧录 MCUboot、App 两个 Sysbuild domain，并验证 App USB console。
+  - [ ] 完成五路外接 NTC 热插拔、45/40°C 报警回差和断线锁存实物验收。
+  - [ ] 完成 DCHG/DFETOFF OTF、人工清除和持续 I²C 故障 fail-closed 实物验收。
