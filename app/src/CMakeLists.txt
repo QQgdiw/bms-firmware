@@ -9,6 +9,7 @@ target_sources(app PRIVATE
         data_objects.c
         leds.c
         main.c
+        temp_monitor.c
 )
 
 zephyr_sources_ifdef(CONFIG_SHIELD_UEXT_OLED oled.c)

@@ -9,3 +9,4 @@ FILE(GLOB app_sources src/*.c)
 target_sources(app PRIVATE ${app_sources})
 
 target_sources(app PRIVATE ../../app/src/bms_common.c)
+target_sources(app PRIVATE ../../app/src/temp_monitor.c)
