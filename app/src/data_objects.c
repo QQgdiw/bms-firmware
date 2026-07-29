@@ -35,6 +35,10 @@ static THINGSET_DEFINE_FLOAT_ARRAY(cell_voltages_arr, 3, bms.ic_data.cell_voltag
 static THINGSET_DEFINE_FLOAT_ARRAY(cell_temps_arr, 1, bms.ic_data.cell_temps,
                                    CONFIG_BMS_IC_MAX_THERMISTORS);
 
+static bool cell_temps_fresh[CONFIG_BMS_IC_MAX_THERMISTORS];
+static THINGSET_DEFINE_BOOL_ARRAY(cell_temps_fresh_arr, cell_temps_fresh,
+                                  CONFIG_BMS_IC_MAX_THERMISTORS);
+
 static THINGSET_DEFINE_FLOAT_ARRAY(ocv_points_arr, 3, ocv_points, ARRAY_SIZE(ocv_points));
 
 static THINGSET_DEFINE_FLOAT_ARRAY(soc_points_arr, 1, soc_points, ARRAY_SIZE(soc_points));
@@ -44,6 +48,12 @@ static float new_capacity = 0;
 static uint16_t temp_config_schema_version;
 static uint32_t effective_error_flags;
 static bool thermal_shutdown_latched;
+static bool ic_temp_fresh;
+static bool mosfet_temp_fresh;
+static bool shunt_temp_fresh;
+static bool thermal_clear_ready;
+static uint32_t thermal_clear_block_reasons;
+static uint32_t thermal_clear_rejected_reasons;
 static uint32_t thermal_clear_request_id;
 static bool thermal_clear_pending;
 static uint32_t thermal_clear_completed_id;
@@ -431,8 +441,14 @@ THINGSET_ADD_ITEM_FLOAT(APP_ID_MEAS, APP_ID_MEAS_PACK_CURRENT, "rPackCurrent_A",
 THINGSET_ADD_ITEM_ARRAY(APP_ID_MEAS, APP_ID_MEAS_CELL_TEMPS, "rCellTemps_degC", &cell_temps_arr,
                         THINGSET_ANY_R, TS_SUBSET_LIVE);
 
+THINGSET_ADD_ITEM_ARRAY(APP_ID_MEAS, APP_ID_MEAS_CELL_TEMPS_FRESH, "rCellTempsFresh",
+                        &cell_temps_fresh_arr, THINGSET_ANY_R, TS_SUBSET_LIVE);
+
 THINGSET_ADD_ITEM_FLOAT(APP_ID_MEAS, APP_ID_MEAS_IC_TEMP, "rICTemp_degC", &bms.ic_data.ic_temp, 1,
                         THINGSET_ANY_R, TS_SUBSET_LIVE);
+
+THINGSET_ADD_ITEM_BOOL(APP_ID_MEAS, APP_ID_MEAS_IC_TEMP_FRESH, "rICTempFresh",
+                       &ic_temp_fresh, THINGSET_ANY_R, TS_SUBSET_LIVE);
 
 // THINGSET_ADD_ITEM_FLOAT(APP_ID_MEAS, APP_ID_MEAS_MCU_TEMP, "rMCUTemp_degC", &mcu_temp, 1,
 //      THINGSET_ANY_R, TS_SUBSET_LIVE);
@@ -440,11 +456,19 @@ THINGSET_ADD_ITEM_FLOAT(APP_ID_MEAS, APP_ID_MEAS_IC_TEMP, "rICTemp_degC", &bms.i
 #ifdef CONFIG_BMS_IC_SWITCHES
 THINGSET_ADD_ITEM_FLOAT(APP_ID_MEAS, APP_ID_MEAS_MOSFET_TEMP, "rMOSFETTemp_degC",
                         &bms.ic_data.mosfet_temp, 1, THINGSET_ANY_R, TS_SUBSET_LIVE);
+
+THINGSET_ADD_ITEM_BOOL(APP_ID_MEAS, APP_ID_MEAS_MOSFET_TEMP_FRESH,
+                       "rMOSFETTempFresh", &mosfet_temp_fresh, THINGSET_ANY_R,
+                       TS_SUBSET_LIVE);
 #endif
 
 #ifdef CONFIG_BMS_IC_SHUNT_TEMP
 THINGSET_ADD_ITEM_FLOAT(APP_ID_MEAS, APP_ID_MEAS_SHUNT_TEMP, "rShuntTemp_degC",
                         &bms.ic_data.shunt_temp, 1, THINGSET_ANY_R, TS_SUBSET_LIVE);
+
+THINGSET_ADD_ITEM_BOOL(APP_ID_MEAS, APP_ID_MEAS_SHUNT_TEMP_FRESH,
+                       "rShuntTempFresh", &shunt_temp_fresh, THINGSET_ANY_R,
+                       TS_SUBSET_LIVE);
 #endif
 
 THINGSET_ADD_ITEM_FLOAT(APP_ID_MEAS, APP_ID_MEAS_SOC, "rSOC_pct", &bms.soc, 1, THINGSET_ANY_R,
@@ -498,6 +522,31 @@ THINGSET_ADD_ITEM_UINT32(APP_ID_MEAS, APP_ID_MEAS_EFFECTIVE_ERRORS, "rEffectiveE
 
 THINGSET_ADD_ITEM_BOOL(APP_ID_MEAS, APP_ID_MEAS_THERMAL_LATCH, "rThermalShutdownLatched",
                        &thermal_shutdown_latched, THINGSET_ANY_R, TS_SUBSET_LIVE);
+
+THINGSET_ADD_ITEM_BOOL(APP_ID_MEAS, APP_ID_MEAS_THERMAL_CLEAR_READY,
+                       "rThermalClearReady", &thermal_clear_ready,
+                       THINGSET_ANY_R, TS_SUBSET_LIVE);
+
+THINGSET_ADD_ITEM_UINT32(APP_ID_MEAS, APP_ID_MEAS_THERMAL_RECOVERY_MS,
+                         "rThermalRecoveryElapsed_ms", &bms.thermal_recovery_ms,
+                         THINGSET_ANY_R, TS_SUBSET_LIVE);
+
+THINGSET_ADD_ITEM_UINT32(APP_ID_MEAS, APP_ID_MEAS_THERMAL_CLEAR_BLOCK,
+                         "rThermalClearBlockReasons", &thermal_clear_block_reasons,
+                         THINGSET_ANY_R, TS_SUBSET_LIVE);
+
+THINGSET_ADD_ITEM_UINT32(APP_ID_MEAS, APP_ID_MEAS_THERMAL_CLEAR_REJECTED,
+                         "rThermalClearRejectedReasons",
+                         &thermal_clear_rejected_reasons, THINGSET_ANY_R,
+                         TS_SUBSET_LIVE);
+
+THINGSET_ADD_ITEM_INT32(APP_ID_MEAS, APP_ID_MEAS_LAST_FAULT_ERRNO,
+                        "rLastFaultErrno", &bms.last_fault_errno,
+                        THINGSET_ANY_R, TS_SUBSET_LIVE);
+
+THINGSET_ADD_ITEM_INT32(APP_ID_MEAS, APP_ID_MEAS_LAST_SHUTDOWN_ERRNO,
+                        "rLastShutdownErrno", &bms.last_shutdown_errno,
+                        THINGSET_ANY_R, TS_SUBSET_LIVE);
 
 THINGSET_ADD_ITEM_UINT32(APP_ID_MEAS, APP_ID_MEAS_THERMAL_CLEAR_REQUEST,
                          "rThermalClearRequestId", &thermal_clear_request_id,
@@ -631,10 +680,21 @@ int data_objects_update_meas(enum thingset_callback_reason reason,
     if (reason == THINGSET_CALLBACK_PRE_READ) {
         cell_temps_arr.num_elements =
             MIN(bms.ic_data.used_thermistors, cell_temps_arr.max_elements);
+        cell_temps_fresh_arr.num_elements = cell_temps_arr.num_elements;
+        for (size_t i = 0U; i < cell_temps_fresh_arr.num_elements; i++) {
+            cell_temps_fresh[i] = bms.temperatures_fresh;
+        }
+        ic_temp_fresh = bms.temperatures_fresh;
+        mosfet_temp_fresh = bms.temperatures_fresh;
+        shunt_temp_fresh = bms.temperatures_fresh;
         effective_error_flags = bms_effective_error_flags(&bms);
         thermal_shutdown_latched =
             (bms.latched_error_flags &
              (BMS_ERR_FET_OVERTEMP | BMS_ERR_TEMP_SENSOR_FAILURE)) != 0U;
+        thermal_clear_block_reasons = bms_thermal_clear_block_reasons(&bms);
+        thermal_clear_ready = thermal_clear_block_reasons == 0U;
+        thermal_clear_rejected_reasons =
+            (uint32_t)atomic_get(&bms.thermal_clear_rejected_reasons);
         thermal_clear_request_id =
             (uint32_t)atomic_get(&bms.thermal_clear_command.request_id);
         thermal_clear_pending =

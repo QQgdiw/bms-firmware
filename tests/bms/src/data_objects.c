@@ -562,4 +562,99 @@ ZTEST(data_objects, test_shutdown_command_reports_checked_execution_failure)
     zassert_equal(-EIO, bms.last_shutdown_errno);
 }
 
+ZTEST(data_objects, test_temperature_protocol_marks_each_reported_value_fresh_or_stale)
+{
+    char response[192];
+
+    prepare_transaction_test();
+    bms.ic_data.used_thermistors = 2U;
+    bms.ic_data.cell_temps[0] = 11.0F;
+    bms.ic_data.cell_temps[1] = 22.0F;
+    bms.temperatures_fresh = false;
+
+    process_conf_map(
+        "?Meas [\"rCellTemps_degC\",\"rCellTempsFresh\",\"rICTempFresh\","
+        "\"rMOSFETTempFresh\",\"rShuntTempFresh\"]",
+        response, sizeof(response));
+    zassert_equal(0, strcmp(":85 [[11.0,22.0],[false,false],false,false,false]",
+                            response));
+
+    bms.temperatures_fresh = true;
+    process_conf_map(
+        "?Meas [\"rCellTemps_degC\",\"rCellTempsFresh\",\"rICTempFresh\","
+        "\"rMOSFETTempFresh\",\"rShuntTempFresh\"]",
+        response, sizeof(response));
+    zassert_equal(0, strcmp(":85 [[11.0,22.0],[true,true],true,true,true]",
+                            response));
+}
+
+ZTEST(data_objects, test_thermal_clear_protocol_reports_readiness_and_elapsed_time)
+{
+    char response[128];
+
+    prepare_transaction_test();
+    bms.latched_error_flags = BMS_ERR_FET_OVERTEMP;
+    bms.temperatures_fresh = true;
+    bms.ic_data.mosfet_temp = 25.0F;
+    bms.ic_data.shunt_temp = 25.0F;
+    bms.ic_data.current = 0.0F;
+    bms.thermal_recovery_ms = 29999U;
+
+    process_conf_map(
+        "?Meas [\"rThermalClearReady\",\"rThermalRecoveryElapsed_ms\","
+        "\"rThermalClearBlockReasons\"]",
+        response, sizeof(response));
+    zassert_equal(0, strcmp(":85 [false,29999,32]", response));
+
+    bms.thermal_recovery_ms = 30000U;
+    process_conf_map(
+        "?Meas [\"rThermalClearReady\",\"rThermalRecoveryElapsed_ms\","
+        "\"rThermalClearBlockReasons\"]",
+        response, sizeof(response));
+    zassert_equal(0, strcmp(":85 [true,30000,0]", response));
+}
+
+ZTEST(data_objects, test_thermal_clear_protocol_explains_rejected_current)
+{
+    char response[160];
+
+    prepare_transaction_test();
+    bms.latched_error_flags = BMS_ERR_FET_OVERTEMP;
+    bms.ic_data.mosfet_temp = 25.0F;
+    bms.ic_data.shunt_temp = 25.0F;
+    bms.ic_data.current = 2.0F;
+    bms.thermal_recovery_ms = 30000U;
+
+    process_conf_map("!Input/xClearThermalShutdown", response, sizeof(response));
+    zassert_equal(0, strcmp(":84 1", response));
+    bms_temperature_update(&bms, true, 0U);
+
+    process_conf_map(
+        "?Meas [\"rThermalClearReady\",\"rThermalRecoveryElapsed_ms\","
+        "\"rThermalClearBlockReasons\",\"rThermalClearRejectedReasons\","
+        "\"rThermalClearResult\",\"rThermalClearRejection\"]",
+        response, sizeof(response));
+    zassert_equal(0, strcmp(":85 [false,0,48,48,-16,-16]", response));
+
+    bms.ic_data.current = 0.0F;
+    process_conf_map(
+        "?Meas [\"rThermalClearBlockReasons\",\"rThermalClearRejectedReasons\"]",
+        response, sizeof(response));
+    zassert_equal(0, strcmp(":85 [32,48]", response));
+}
+
+ZTEST(data_objects, test_safety_diagnostics_protocol_reports_checked_errnos)
+{
+    char response[96];
+
+    prepare_transaction_test();
+    bms.last_fault_errno = -EIO;
+    bms.last_shutdown_errno = -ENODEV;
+
+    process_conf_map(
+        "?Meas [\"rLastFaultErrno\",\"rLastShutdownErrno\"]",
+        response, sizeof(response));
+    zassert_equal(0, strcmp(":85 [-5,-19]", response));
+}
+
 ZTEST_SUITE(data_objects, NULL, NULL, NULL, NULL, NULL);

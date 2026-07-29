@@ -66,6 +66,19 @@ struct bms_async_command_status
 };
 
 /**
+ * Machine-readable reasons that prevent a thermal shutdown clear.
+ */
+enum bms_thermal_clear_block_reason
+{
+    BMS_THERMAL_CLEAR_BLOCK_NO_LATCH = 1U << 0,
+    BMS_THERMAL_CLEAR_BLOCK_STALE_TEMPERATURE = 1U << 1,
+    BMS_THERMAL_CLEAR_BLOCK_INVALID_TEMPERATURE = 1U << 2,
+    BMS_THERMAL_CLEAR_BLOCK_HOT = 1U << 3,
+    BMS_THERMAL_CLEAR_BLOCK_CURRENT = 1U << 4,
+    BMS_THERMAL_CLEAR_BLOCK_RECOVERY_TIME = 1U << 5,
+};
+
+/**
  * Battery cell types
  */
 enum bms_cell_type
@@ -125,6 +138,8 @@ struct bms_context
     uint32_t warning_flags;
     /** Time spent continuously inside the thermal recovery envelope. */
     uint32_t thermal_recovery_ms;
+    /** Blocking-condition snapshot captured for the most recent rejected clear. */
+    atomic_t thermal_clear_rejected_reasons;
     /** Freshness of the on-board temperature values used for thermal recovery. */
     bool temperatures_fresh;
     /** Thermal-clear request serialized at the temperature update boundary. */
@@ -270,6 +285,11 @@ void bms_temperature_update(struct bms_context *bms, bool temperatures_fresh,
  * @returns 0 on success, -EBUSY while recovery conditions are not met.
  */
 int bms_clear_thermal_shutdown(struct bms_context *bms);
+
+/**
+ * Return a bit mask describing every condition that currently prevents thermal clear.
+ */
+uint32_t bms_thermal_clear_block_reasons(const struct bms_context *bms);
 
 /**
  * Request thermal shutdown recovery from a concurrent command context.

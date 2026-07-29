@@ -104,6 +104,7 @@ void bms_init_runtime(struct bms_context *bms)
     bms->latched_error_flags = 0U;
     bms->warning_flags = 0U;
     bms->thermal_recovery_ms = 0U;
+    atomic_clear(&bms->thermal_clear_rejected_reasons);
     bms->temperatures_fresh = false;
     bms->last_fault_errno = 0;
     bms->last_shutdown_errno = 0;
@@ -454,10 +455,9 @@ static bool board_temperatures_valid(const struct bms_context *bms)
     return valid;
 }
 
-static bool thermal_recovery_measurements_eligible(const struct bms_context *bms)
+static bool board_temperatures_cool(const struct bms_context *bms)
 {
     bool temperatures_cool = true;
-    bool current_is_low = false;
 
 #ifdef CONFIG_BMS_IC_SWITCHES
     temperatures_cool =
@@ -467,18 +467,57 @@ static bool thermal_recovery_measurements_eligible(const struct bms_context *bms
     temperatures_cool =
         temperatures_cool && bms->ic_data.shunt_temp < BMS_THERMAL_RECOVERY_DEGC;
 #endif
+
+    return temperatures_cool;
+}
+
+static bool pack_current_is_low(const struct bms_context *bms)
+{
+    bool current_is_low = false;
+
 #ifdef CONFIG_BMS_IC_CURRENT_MONITORING
     current_is_low = fabsf(bms->ic_data.current) < BMS_THERMAL_RECOVERY_CURRENT_A;
 #endif
 
-    return board_temperatures_valid(bms) && temperatures_cool && current_is_low;
+    return current_is_low;
+}
+
+uint32_t bms_thermal_clear_block_reasons(const struct bms_context *bms)
+{
+    uint32_t reasons = 0U;
+
+    if (bms == NULL) {
+        return UINT32_MAX;
+    }
+
+    if (!(bms->latched_error_flags
+          & (BMS_ERR_FET_OVERTEMP | BMS_ERR_TEMP_SENSOR_FAILURE))) {
+        reasons |= BMS_THERMAL_CLEAR_BLOCK_NO_LATCH;
+    }
+    if (!bms->temperatures_fresh) {
+        reasons |= BMS_THERMAL_CLEAR_BLOCK_STALE_TEMPERATURE;
+    }
+    if (!board_temperatures_valid(bms)) {
+        reasons |= BMS_THERMAL_CLEAR_BLOCK_INVALID_TEMPERATURE;
+    }
+    if (!board_temperatures_cool(bms)) {
+        reasons |= BMS_THERMAL_CLEAR_BLOCK_HOT;
+    }
+    if (!pack_current_is_low(bms)) {
+        reasons |= BMS_THERMAL_CLEAR_BLOCK_CURRENT;
+    }
+    if (bms->thermal_recovery_ms < BMS_THERMAL_RECOVERY_TIME_MS) {
+        reasons |= BMS_THERMAL_CLEAR_BLOCK_RECOVERY_TIME;
+    }
+
+    return reasons;
 }
 
 static bool thermal_recovery_eligible(const struct bms_context *bms)
 {
-    return (bms->latched_error_flags
-            & (BMS_ERR_FET_OVERTEMP | BMS_ERR_TEMP_SENSOR_FAILURE))
-           && bms->temperatures_fresh && thermal_recovery_measurements_eligible(bms);
+    return (bms_thermal_clear_block_reasons(bms)
+            & ~BMS_THERMAL_CLEAR_BLOCK_RECOVERY_TIME)
+           == 0U;
 }
 
 static uint32_t add_elapsed_saturated(uint32_t total, uint32_t elapsed)
@@ -517,9 +556,12 @@ void bms_temperature_update(struct bms_context *bms, bool temperatures_fresh,
 
     uint32_t request_id;
     if (async_command_begin(&bms->thermal_clear_command, &request_id)) {
+        uint32_t blocked_reasons = bms_thermal_clear_block_reasons(bms);
         int result = bms_clear_thermal_shutdown(bms);
         int rejection_reason = result == -EBUSY ? result : 0;
 
+        atomic_set(&bms->thermal_clear_rejected_reasons,
+                   result == -EBUSY ? (atomic_val_t)blocked_reasons : 0);
         async_command_complete(&bms->thermal_clear_command, request_id, result,
                                rejection_reason);
     }
@@ -549,7 +591,13 @@ int32_t bms_request_thermal_shutdown_clear(struct bms_context *bms)
         return -EINVAL;
     }
 
-    return async_command_request(&bms->thermal_clear_command);
+    int32_t request_id = async_command_request(&bms->thermal_clear_command);
+
+    if (request_id > 0) {
+        atomic_clear(&bms->thermal_clear_rejected_reasons);
+    }
+
+    return request_id;
 }
 
 int32_t bms_request_shutdown(struct bms_context *bms)
