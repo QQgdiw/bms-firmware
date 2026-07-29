@@ -65,7 +65,63 @@ void init_conf()
     bms.latched_error_flags = 0U;
     bms.warning_flags = 0U;
     bms.thermal_recovery_ms = 0U;
+    bms.temperatures_fresh = false;
     bms_temp_monitor_init(&bms.temp_monitor);
+}
+
+static void assert_battery_preset_preserves_thermal_shutdown(enum bms_cell_type type)
+{
+    const uint32_t thermal_errors =
+        BMS_ERR_FET_OVERTEMP | BMS_ERR_TEMP_SENSOR_FAILURE;
+
+    init_conf();
+    bms.latched_error_flags = thermal_errors;
+    bms.warning_flags = BIT(2);
+    bms.thermal_recovery_ms = 12345U;
+    bms.temp_monitor.disconnected_latched_mask = BIT(0);
+
+    bms_init_config(&bms, type, 10.0F);
+
+    zassert_equal(thermal_errors, bms.latched_error_flags);
+    zassert_equal(BIT(2), bms.warning_flags);
+    zassert_equal(12345U, bms.thermal_recovery_ms);
+    zassert_equal(BIT(0), bms.temp_monitor.disconnected_latched_mask);
+    zassert_false(bms_chg_allowed(&bms));
+    zassert_false(bms_dis_allowed(&bms));
+}
+
+ZTEST(state_machine, test_nmc_preset_preserves_thermal_shutdown)
+{
+    assert_battery_preset_preserves_thermal_shutdown(CELL_TYPE_NMC);
+}
+
+ZTEST(state_machine, test_lfp_preset_preserves_thermal_shutdown)
+{
+    assert_battery_preset_preserves_thermal_shutdown(CELL_TYPE_LFP);
+}
+
+ZTEST(state_machine, test_lto_preset_preserves_thermal_shutdown)
+{
+    assert_battery_preset_preserves_thermal_shutdown(CELL_TYPE_LTO);
+}
+
+ZTEST(state_machine, test_runtime_init_resets_thermal_safety_state_once)
+{
+    init_conf();
+    bms.latched_error_flags =
+        BMS_ERR_FET_OVERTEMP | BMS_ERR_TEMP_SENSOR_FAILURE;
+    bms.warning_flags = BIT(2);
+    bms.thermal_recovery_ms = 12345U;
+    bms.temp_monitor.disconnected_latched_mask = BIT(0);
+
+    bms_init_runtime(&bms);
+
+    zassert_equal(0U, bms.latched_error_flags);
+    zassert_equal(0U, bms.warning_flags);
+    zassert_equal(0U, bms.thermal_recovery_ms);
+    zassert_equal(0U, bms.temp_monitor.disconnected_latched_mask);
+    zassert_equal(BMS_EXT_TEMP_STARTUP, bms.temp_monitor.state[0]);
+    zassert_not_equal(0U, bms.temp_monitor.config.present_confirm_ms);
 }
 
 ZTEST(state_machine, test_fet_overtemp_blocks_charge_and_discharge)
@@ -146,6 +202,63 @@ ZTEST(state_machine, test_thermal_recovery_elapsed_time_saturates)
 
     zassert_equal(UINT32_MAX, bms.thermal_recovery_ms);
     zassert_equal(0, bms_clear_thermal_shutdown(&bms));
+}
+
+static void prepare_completed_thermal_recovery(void)
+{
+    init_conf();
+    bms.latched_error_flags =
+        BMS_ERR_FET_OVERTEMP | BMS_ERR_TEMP_SENSOR_FAILURE;
+    bms.ic_data.mosfet_temp = 79.0F;
+    bms.ic_data.shunt_temp = 79.0F;
+    bms.ic_data.current = 0.5F;
+
+    bms_temperature_update(&bms, true, 30000U);
+    zassert_equal(30000U, bms.thermal_recovery_ms);
+}
+
+ZTEST(state_machine, test_clear_rechecks_current_temperature)
+{
+    prepare_completed_thermal_recovery();
+    bms.ic_data.mosfet_temp = 80.0F;
+
+    zassert_equal(-EBUSY, bms_clear_thermal_shutdown(&bms));
+    zassert_equal(0U, bms.thermal_recovery_ms);
+    zassert_true(bms.latched_error_flags & BMS_ERR_FET_OVERTEMP);
+    zassert_true(bms.latched_error_flags & BMS_ERR_TEMP_SENSOR_FAILURE);
+}
+
+ZTEST(state_machine, test_clear_rechecks_positive_current)
+{
+    prepare_completed_thermal_recovery();
+    bms.ic_data.current = 1.0F;
+
+    zassert_equal(-EBUSY, bms_clear_thermal_shutdown(&bms));
+    zassert_equal(0U, bms.thermal_recovery_ms);
+    zassert_true(bms.latched_error_flags & BMS_ERR_FET_OVERTEMP);
+    zassert_true(bms.latched_error_flags & BMS_ERR_TEMP_SENSOR_FAILURE);
+}
+
+ZTEST(state_machine, test_clear_rechecks_negative_current)
+{
+    prepare_completed_thermal_recovery();
+    bms.ic_data.current = -1.0F;
+
+    zassert_equal(-EBUSY, bms_clear_thermal_shutdown(&bms));
+    zassert_equal(0U, bms.thermal_recovery_ms);
+    zassert_true(bms.latched_error_flags & BMS_ERR_FET_OVERTEMP);
+    zassert_true(bms.latched_error_flags & BMS_ERR_TEMP_SENSOR_FAILURE);
+}
+
+ZTEST(state_machine, test_clear_rechecks_temperature_freshness)
+{
+    prepare_completed_thermal_recovery();
+    bms.temperatures_fresh = false;
+
+    zassert_equal(-EBUSY, bms_clear_thermal_shutdown(&bms));
+    zassert_equal(0U, bms.thermal_recovery_ms);
+    zassert_true(bms.latched_error_flags & BMS_ERR_FET_OVERTEMP);
+    zassert_true(bms.latched_error_flags & BMS_ERR_TEMP_SENSOR_FAILURE);
 }
 
 ZTEST(state_machine, test_board_ntc_invalid_is_fatal)

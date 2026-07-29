@@ -99,7 +99,16 @@ struct bms_context
     uint32_t warning_flags;
     /** Time spent continuously inside the thermal recovery envelope. */
     uint32_t thermal_recovery_ms;
+    /** Freshness of the on-board temperature values used for thermal recovery. */
+    bool temperatures_fresh;
 };
+
+/**
+ * Initialize runtime safety state once during application startup.
+ *
+ * @param bms Pointer to BMS object.
+ */
+void bms_init_runtime(struct bms_context *bms);
 
 /**
  * Initialization of struct bms_ic_conf with typical default values for the given cell type.

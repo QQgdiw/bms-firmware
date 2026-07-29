@@ -8,6 +8,7 @@
 
 #include <zephyr/device.h>
 #include <zephyr/kernel.h>
+#include <zephyr/ztest.h>
 
 struct bms_context bms = {
     .ic_dev = DEVICE_DT_GET(DT_ALIAS(bms_ic)),
@@ -44,6 +45,9 @@ void common_setup_bms_defaults()
     bms.ic_conf.chg_ut_limit = 0;
     bms.ic_conf.chg_ot_limit = 45;
     bms.ic_conf.temp_limit_hyst = 2;
+    bms.ic_conf.fet_ot_limit = 100.0F;
+    bms.ic_conf.fet_ot_recovery = 80.0F;
+    bms.ic_conf.fet_ot_delay_s = 2U;
 
     bms.ocv_points = OCV;
 
@@ -55,7 +59,8 @@ void common_setup_bms_defaults()
     bms.ic_conf.bal_cell_voltage_diff = 0.01;
     bms.ic_conf.bal_idle_current = 0.1;
 
-    bms_ic_configure(bms.ic_dev, &bms.ic_conf, BMS_IC_CONF_ALL);
+    int configured_flags = bms_ic_configure(bms.ic_dev, &bms.ic_conf, BMS_IC_CONF_ALL);
+    zassert_equal(BMS_IC_CONF_ALL, configured_flags);
 
     bms_ic_read_data(bms.ic_dev, BMS_IC_DATA_CELL_VOLTAGES);
 
