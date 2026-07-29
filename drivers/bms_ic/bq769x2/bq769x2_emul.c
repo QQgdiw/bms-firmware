@@ -34,6 +34,10 @@ struct bq769x0_emul_data
     uint16_t drop_write_address;
     uint16_t fail_write_address;
     uint32_t fail_write_count;
+    uint16_t fail_read_address;
+    uint32_t fail_read_count;
+    uint16_t tracked_read_address;
+    uint32_t tracked_read_attempts;
 };
 
 struct bq769x0_emul_cfg
@@ -88,6 +92,25 @@ void bq769x2_emul_fail_data_mem_writes(const struct emul *target, uint16_t addre
 void bq769x2_emul_fail_next_data_mem_write(const struct emul *target, uint16_t address)
 {
     bq769x2_emul_fail_data_mem_writes(target, address, 1U);
+}
+
+void bq769x2_emul_fail_data_mem_reads(const struct emul *target, uint16_t address,
+                                      uint32_t count)
+{
+    struct bq769x0_emul_data *em_data = target->data;
+
+    em_data->fail_read_address = count > 0U ? address : UINT16_MAX;
+    em_data->fail_read_count = count;
+    em_data->tracked_read_address = address;
+    em_data->tracked_read_attempts = 0U;
+}
+
+uint32_t bq769x2_emul_get_data_mem_read_attempts(const struct emul *target,
+                                                 uint16_t address)
+{
+    struct bq769x0_emul_data *em_data = target->data;
+
+    return em_data->tracked_read_address == address ? em_data->tracked_read_attempts : 0U;
 }
 
 /*
@@ -158,6 +181,18 @@ static int bq769x0_emul_write_bytes(const struct emul *em, const uint8_t reg_add
 
         if (data_addr >= sizeof(em_data->data_mem)) {
             return -EINVAL;
+        }
+
+        if (data_addr == em_data->tracked_read_address) {
+            em_data->tracked_read_attempts++;
+        }
+
+        if (data_addr == em_data->fail_read_address && em_data->fail_read_count > 0U) {
+            em_data->fail_read_count--;
+            if (em_data->fail_read_count == 0U) {
+                em_data->fail_read_address = UINT16_MAX;
+            }
+            return -EIO;
         }
 
         bq769x0_emul_process_subcmd(em, data_addr);
@@ -240,6 +275,10 @@ static int bq769x2_emul_init(const struct emul *target, const struct device *par
     em_data->drop_write_address = UINT16_MAX;
     em_data->fail_write_address = UINT16_MAX;
     em_data->fail_write_count = 0U;
+    em_data->fail_read_address = UINT16_MAX;
+    em_data->fail_read_count = 0U;
+    em_data->tracked_read_address = UINT16_MAX;
+    em_data->tracked_read_attempts = 0U;
 
     return 0;
 }

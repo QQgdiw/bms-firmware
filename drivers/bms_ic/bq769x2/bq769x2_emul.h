@@ -28,6 +28,12 @@ void bq769x2_emul_fail_next_data_mem_write(const struct emul *target, uint16_t a
 void bq769x2_emul_fail_data_mem_writes(const struct emul *target, uint16_t address,
                                        uint32_t count);
 
+void bq769x2_emul_fail_data_mem_reads(const struct emul *target, uint16_t address,
+                                      uint32_t count);
+
+uint32_t bq769x2_emul_get_data_mem_read_attempts(const struct emul *target,
+                                                 uint16_t address);
+
 #ifdef __cplusplus
 }
 #endif

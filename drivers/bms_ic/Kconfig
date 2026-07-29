@@ -49,6 +49,26 @@ config BMS_IC_BQ769X2
 	help
 	  Driver for TI bq76942, bq76952 and bq769142.
 
+config BMS_IC_BQ769X2_ACTIVE_MAX_ATTEMPTS
+	int "Maximum BQ769x2 activation read attempts"
+	depends on BMS_IC_BQ769X2
+	range 1 10
+	default 3
+	help
+	  Maximum number of device-number read attempts while activating the BMS IC.
+	  With the default retry delay this permits two sleeps, for at most 20 seconds
+	  of scheduled wait before returning the last read error.
+
+config BMS_IC_BQ769X2_ACTIVE_RETRY_DELAY_MS
+	int "Delay between BQ769x2 activation read attempts"
+	depends on BMS_IC_BQ769X2
+	range 0 60000
+	default 10000
+	help
+	  Delay in milliseconds between failed device-number reads. The 10000 ms
+	  default preserves the driver's previous 10-second wake recovery delay.
+	  Zero is intended for controlled test environments.
+
 config BMS_IC_ISL94202
 	bool "Intersil/Renesas ISL94202"
 	depends on DT_HAS_RENESAS_ISL94202_ENABLED

@@ -1007,17 +1007,31 @@ static int bms_ic_bq769x2_balance(const struct device *dev, uint32_t cells)
 static int bq769x2_activate(const struct device *dev)
 {
     uint16_t device_number;
-    int err = 0;
+    int err;
 
-    while (bq769x2_subcmd_read_u2(dev, BQ769X2_SUBCMD_DEVICE_NUMBER, &device_number) != 0) {
-        /*
-         * For some boards (e.g. with ESP32-C3) the first attempt to configure the IC may fail
-         * because of glitches in the I2C communication after MCU reset. Retry multiple times.
-         */
-        LOG_ERR("Failed to read from BMS IC with error %d, retrying in 10s", err);
-        k_sleep(K_MSEC(10000));
+    /*
+     * ESP32-C3 boards may see transient I2C glitches after MCU reset. Keep the existing wake
+     * recovery opportunity, but bound it so persistent failures return to the startup boundary.
+     */
+    for (uint32_t attempt = 1U; attempt <= CONFIG_BMS_IC_BQ769X2_ACTIVE_MAX_ATTEMPTS;
+         attempt++) {
+        err = bq769x2_subcmd_read_u2(dev, BQ769X2_SUBCMD_DEVICE_NUMBER, &device_number);
+        if (err == 0) {
+            break;
+        }
+
+        LOG_ERR("Failed to read BMS IC device number (attempt %u/%u): %d", attempt,
+                CONFIG_BMS_IC_BQ769X2_ACTIVE_MAX_ATTEMPTS, err);
+        if (attempt < CONFIG_BMS_IC_BQ769X2_ACTIVE_MAX_ATTEMPTS) {
+            k_sleep(K_MSEC(CONFIG_BMS_IC_BQ769X2_ACTIVE_RETRY_DELAY_MS));
+        }
     }
 
+    if (err != 0) {
+        return err;
+    }
+
+    err = 0;
     err |= bq769x2_config_update_mode(dev, true);
 
     err |= bq769x2_init_config(dev);

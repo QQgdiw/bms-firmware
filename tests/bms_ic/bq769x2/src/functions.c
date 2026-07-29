@@ -624,6 +624,34 @@ ZTEST(bq769x2_functions, test_failed_fet_control_write_does_not_commit_switch_st
     zassert_true(fet_control & BIT(2));
 }
 
+ZTEST(bq769x2_functions, test_active_retries_transient_device_number_failures)
+{
+    bq769x2_emul_fail_data_mem_reads(
+        bms_ic_emul, BQ769X2_SUBCMD_DEVICE_NUMBER,
+        CONFIG_BMS_IC_BQ769X2_ACTIVE_MAX_ATTEMPTS - 1U);
+
+    zassert_ok(bms_ic_set_mode(bms.ic_dev, BMS_IC_MODE_ACTIVE));
+    zassert_equal(
+        CONFIG_BMS_IC_BQ769X2_ACTIVE_MAX_ATTEMPTS,
+        bq769x2_emul_get_data_mem_read_attempts(bms_ic_emul,
+                                                BQ769X2_SUBCMD_DEVICE_NUMBER));
+}
+
+ZTEST(bq769x2_functions, test_active_device_number_failure_is_bounded)
+{
+    bq769x2_emul_fail_data_mem_reads(
+        bms_ic_emul, BQ769X2_SUBCMD_DEVICE_NUMBER,
+        CONFIG_BMS_IC_BQ769X2_ACTIVE_MAX_ATTEMPTS + 1U);
+
+    zassert_equal(-EIO, bms_ic_set_mode(bms.ic_dev, BMS_IC_MODE_ACTIVE));
+    zassert_equal(
+        CONFIG_BMS_IC_BQ769X2_ACTIVE_MAX_ATTEMPTS,
+        bq769x2_emul_get_data_mem_read_attempts(bms_ic_emul,
+                                                BQ769X2_SUBCMD_DEVICE_NUMBER));
+
+    bq769x2_emul_fail_data_mem_reads(bms_ic_emul, BQ769X2_SUBCMD_DEVICE_NUMBER, 0U);
+}
+
 static void *bq769x2_setup(void)
 {
     common_setup_bms_defaults(&bms);
