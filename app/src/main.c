@@ -43,13 +43,6 @@ int main(void)
         return err;
     }
 
-    err = bms_ic_read_data(bms.ic_dev, BMS_IC_DATA_CELL_VOLTAGES);
-    if (err != 0) {
-        LOG_ERR("Failed to read data from BMS IC: %d", err);
-    }
-
-    bms_soc_reset(&bms, -1);
-
     button_init();
 
     int64_t t_start = k_uptime_get();
@@ -59,13 +52,8 @@ int main(void)
             LOG_ERR("Failed to read data from BMS IC: %d", err);
         }
 
-        bool temperatures_fresh = (err == 0);
-        bms_temperature_update(&bms, temperatures_fresh,
-                               CONFIG_BMS_IC_POLLING_INTERVAL_MS);
-
-        bms_soc_update(&bms);
-
-        bms_state_machine(&bms);
+        (void)bms_process_measurement_cycle(
+            &bms, err, CONFIG_BMS_IC_POLLING_INTERVAL_MS);
 
         if (button_pressed_for_3s()) {
             LOG_WRN("Button pressed for 3s: shutdown...");

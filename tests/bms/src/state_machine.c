@@ -77,6 +77,9 @@ void init_conf()
     bms.temperatures_fresh = false;
     bms.last_fault_errno = 0;
     bms.last_shutdown_errno = 0;
+    bms.has_complete_snapshot = false;
+    bms.soc_initialized = false;
+    bms.consecutive_acquisition_failures = 0U;
     bms_temp_monitor_init(&bms.temp_monitor);
 }
 
@@ -194,6 +197,97 @@ ZTEST(state_machine, test_normal_with_both_paths_forbidden_closes_both_in_one_it
                   bq769x2_emul_get_data_mem(bms_ic_emul,
                                            BQ769X2_SUBCMD_FET_CONTROL)
                       & (BIT(0) | BIT(2)));
+}
+
+ZTEST(state_machine, test_startup_persistent_acquisition_failure_never_enables_paths)
+{
+    init_conf();
+    bms.full = true;
+
+    for (uint32_t i = 1U; i < CONFIG_BMS_COMPLETE_ACQUISITION_FAILURE_LIMIT; i++) {
+        zassert_equal(-EIO, bms_process_measurement_cycle(&bms, -EIO, 1000U));
+        zassert_equal(BMS_STATE_OFF, bms.state);
+        zassert_false(bms.has_complete_snapshot);
+        zassert_false(bms.soc_initialized);
+        zassert_equal(i, bms.consecutive_acquisition_failures);
+        zassert_false(bms.latched_error_flags & BMS_ERR_COMMUNICATION_FAILURE);
+    }
+
+    zassert_equal(-EIO, bms_process_measurement_cycle(&bms, -EIO, 1000U));
+    zassert_equal(BMS_STATE_SHUTDOWN, bms.state);
+    zassert_false(bms.has_complete_snapshot);
+    zassert_false(bms.soc_initialized);
+    zassert_true(bms.latched_error_flags & BMS_ERR_COMMUNICATION_FAILURE);
+    zassert_equal(-EIO, bms.last_fault_errno);
+    zassert_equal(0, bms.last_shutdown_errno);
+}
+
+ZTEST(state_machine, test_transient_startup_failure_recovers_on_first_complete_snapshot)
+{
+    init_conf();
+    bms.full = true;
+
+    zassert_equal(-EIO, bms_process_measurement_cycle(&bms, -EIO, 1000U));
+    zassert_equal(0, bms_process_measurement_cycle(&bms, 0, 1000U));
+
+    zassert_true(bms.has_complete_snapshot);
+    zassert_true(bms.soc_initialized);
+    zassert_equal(0U, bms.consecutive_acquisition_failures);
+    zassert_equal(BMS_STATE_DIS, bms.state);
+    zassert_false(bms.latched_error_flags & BMS_ERR_COMMUNICATION_FAILURE);
+}
+
+ZTEST(state_machine, test_runtime_consecutive_acquisition_failures_latch_fatal_error)
+{
+    init_conf();
+    bms.full = true;
+    zassert_equal(0, bms_process_measurement_cycle(&bms, 0, 1000U));
+    zassert_equal(BMS_STATE_DIS, bms.state);
+
+    for (uint32_t i = 1U; i < CONFIG_BMS_COMPLETE_ACQUISITION_FAILURE_LIMIT; i++) {
+        zassert_equal(-EIO, bms_process_measurement_cycle(&bms, -EIO, 1000U));
+        zassert_equal(BMS_STATE_DIS, bms.state);
+        zassert_equal(i, bms.consecutive_acquisition_failures);
+    }
+
+    zassert_equal(-EIO, bms_process_measurement_cycle(&bms, -EIO, 1000U));
+    zassert_equal(BMS_STATE_SHUTDOWN, bms.state);
+    zassert_true(bms.latched_error_flags & BMS_ERR_COMMUNICATION_FAILURE);
+
+    bms.full = false;
+    zassert_equal(-ESHUTDOWN, bms_process_measurement_cycle(&bms, 0, 1000U));
+    zassert_equal(BMS_STATE_SHUTDOWN, bms.state);
+}
+
+ZTEST(state_machine, test_successful_snapshot_resets_consecutive_failure_counter)
+{
+    init_conf();
+
+    zassert_equal(-EIO, bms_process_measurement_cycle(&bms, -EIO, 1000U));
+    zassert_equal(1U, bms.consecutive_acquisition_failures);
+    zassert_equal(0, bms_process_measurement_cycle(&bms, 0, 1000U));
+    zassert_equal(0U, bms.consecutive_acquisition_failures);
+    zassert_equal(-EIO, bms_process_measurement_cycle(&bms, -EIO, 1000U));
+    zassert_equal(1U, bms.consecutive_acquisition_failures);
+    zassert_false(bms.latched_error_flags & BMS_ERR_COMMUNICATION_FAILURE);
+}
+
+ZTEST(state_machine, test_stale_snapshot_does_not_drive_soc_or_state)
+{
+    init_conf();
+    bms.full = true;
+    zassert_equal(0, bms_process_measurement_cycle(&bms, 0, 1000U));
+    zassert_equal(BMS_STATE_DIS, bms.state);
+    float soc_before = bms.soc;
+
+    bms.full = false;
+    bms.ic_data.current = 1000.0F;
+    bms.ic_data.cell_voltage_avg = 0.0F;
+    zassert_equal(-EIO, bms_process_measurement_cycle(&bms, -EIO, 1000U));
+
+    zassert_equal(BMS_STATE_DIS, bms.state);
+    zassert_within(soc_before, bms.soc, 0.0001F);
+    zassert_false(bms.temperatures_fresh);
 }
 
 ZTEST(state_machine, test_startup_config_success_returns_without_shutdown)

@@ -55,6 +55,9 @@ void bms_init_runtime(struct bms_context *bms)
     bms->temperatures_fresh = false;
     bms->last_fault_errno = 0;
     bms->last_shutdown_errno = 0;
+    bms->has_complete_snapshot = false;
+    bms->soc_initialized = false;
+    bms->consecutive_acquisition_failures = 0U;
     atomic_clear(&bms->thermal_clear_requested);
 }
 
@@ -294,6 +297,50 @@ int bms_fail_closed(struct bms_context *bms, uint32_t error_flag, int fault_errn
     return bms_shutdown(bms);
 }
 
+int bms_process_measurement_cycle(struct bms_context *bms, int acquisition_result,
+                                  uint32_t elapsed_ms)
+{
+    int fault_errno;
+
+    if (bms == NULL) {
+        return -EINVAL;
+    }
+
+    bms_temperature_update(bms, acquisition_result == 0, elapsed_ms);
+
+    if (bms->latched_error_flags & BMS_ERR_COMMUNICATION_FAILURE) {
+        return -ESHUTDOWN;
+    }
+
+    if (acquisition_result != 0) {
+        fault_errno = acquisition_result < 0 ? acquisition_result : -EIO;
+        if (bms->consecutive_acquisition_failures < UINT32_MAX) {
+            bms->consecutive_acquisition_failures++;
+        }
+
+        if (bms->consecutive_acquisition_failures
+            >= CONFIG_BMS_COMPLETE_ACQUISITION_FAILURE_LIMIT) {
+            (void)bms_fail_closed(bms, BMS_ERR_COMMUNICATION_FAILURE, fault_errno);
+        }
+
+        return fault_errno;
+    }
+
+    bms->has_complete_snapshot = true;
+    bms->consecutive_acquisition_failures = 0U;
+
+    if (!bms->soc_initialized) {
+        bms_soc_reset(bms, -1);
+        bms->soc_initialized = true;
+    }
+    else {
+        bms_soc_update(bms);
+    }
+
+    bms_state_machine(bms);
+    return 0;
+}
+
 bool bms_chg_error(uint32_t error_flags)
 {
     return error_flags
@@ -301,7 +348,7 @@ bool bms_chg_error(uint32_t error_flags)
               | BMS_ERR_CHG_UNDERTEMP | BMS_ERR_CHG_OVERTEMP | BMS_ERR_INT_OVERTEMP
               | BMS_ERR_CELL_FAILURE | BMS_ERR_CHG_OFF | BMS_ERR_FET_OVERTEMP
               | BMS_ERR_TEMP_SENSOR_FAILURE | BMS_ERR_TEMP_CONFIG_FAILURE
-              | BMS_ERR_POWER_PATH_FAILURE);
+              | BMS_ERR_POWER_PATH_FAILURE | BMS_ERR_COMMUNICATION_FAILURE);
 }
 
 bool bms_dis_error(uint32_t error_flags)
@@ -311,7 +358,8 @@ bool bms_dis_error(uint32_t error_flags)
               | BMS_ERR_OPEN_WIRE | BMS_ERR_DIS_UNDERTEMP | BMS_ERR_DIS_OVERTEMP
               | BMS_ERR_INT_OVERTEMP | BMS_ERR_CELL_FAILURE | BMS_ERR_DIS_OFF
               | BMS_ERR_FET_OVERTEMP | BMS_ERR_TEMP_SENSOR_FAILURE
-              | BMS_ERR_TEMP_CONFIG_FAILURE | BMS_ERR_POWER_PATH_FAILURE);
+              | BMS_ERR_TEMP_CONFIG_FAILURE | BMS_ERR_POWER_PATH_FAILURE
+              | BMS_ERR_COMMUNICATION_FAILURE);
 }
 
 uint32_t bms_effective_error_flags(const struct bms_context *bms)

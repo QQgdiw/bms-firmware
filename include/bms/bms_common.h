@@ -45,6 +45,7 @@ extern "C" {
 #define BMS_ERR_TEMP_SENSOR_FAILURE BIT(15) ///< On-board temperature sensor failure
 #define BMS_ERR_TEMP_CONFIG_FAILURE BIT(16) ///< Temperature protection IC state is unknown
 #define BMS_ERR_POWER_PATH_FAILURE  BIT(17) ///< Charge/discharge switch command failed
+#define BMS_ERR_COMMUNICATION_FAILURE BIT(18) ///< Complete BMS acquisition repeatedly failed
 #define BMS_ERR_ALL                 GENMASK(15, 0) ///< BMS IC hardware alert mask
 
 #ifdef __cplusplus

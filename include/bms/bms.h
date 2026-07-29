@@ -110,6 +110,12 @@ struct bms_context
     int32_t last_fault_errno;
     /** Result of the most recent checked power-path shutdown command. */
     int32_t last_shutdown_errno;
+    /** At least one complete BMS_IC_DATA_ALL snapshot has been accepted. */
+    bool has_complete_snapshot;
+    /** SOC has been initialized from the first complete snapshot. */
+    bool soc_initialized;
+    /** Consecutive failed complete acquisitions since the last success. */
+    uint32_t consecutive_acquisition_failures;
 };
 
 /**
@@ -155,6 +161,21 @@ int bms_shutdown(struct bms_context *bms);
  * @return Result of commanding both power paths off.
  */
 int bms_fail_closed(struct bms_context *bms, uint32_t error_flag, int fault_errno);
+
+/**
+ * Process one complete BMS acquisition result at the control boundary.
+ *
+ * Failed or stale acquisitions update freshness only and never run SOC or the
+ * normal state machine. The first successful complete snapshot initializes SOC.
+ *
+ * @param bms BMS context.
+ * @param acquisition_result Result of BMS_IC_DATA_ALL (zero on success).
+ * @param elapsed_ms Nominal elapsed time supplied to temperature monitoring.
+ * @return 0 when the fresh snapshot was processed, the acquisition errno on
+ *         failure, or -ESHUTDOWN after a communication fault has latched.
+ */
+int bms_process_measurement_cycle(struct bms_context *bms, int acquisition_result,
+                                  uint32_t elapsed_ms);
 
 /**
  * Update SOC based on most recent current measurement
