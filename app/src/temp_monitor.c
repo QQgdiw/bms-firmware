@@ -35,6 +35,14 @@ static float filtered_temperature(const struct bms_temp_monitor *monitor, size_t
     float ordered[3];
     uint8_t count = monitor->sample_count[channel];
 
+    if (count < ARRAY_SIZE(monitor->samples[channel])) {
+        uint8_t latest_index =
+            (monitor->sample_index[channel] + ARRAY_SIZE(monitor->samples[channel]) - 1U) %
+            ARRAY_SIZE(monitor->samples[channel]);
+
+        return monitor->samples[channel][latest_index];
+    }
+
     for (uint8_t i = 0U; i < count; i++) {
         ordered[i] = monitor->samples[channel][i];
     }
@@ -113,7 +121,7 @@ static void update_overtemperature(struct bms_temp_monitor *monitor, size_t chan
 {
     uint32_t channel_bit = BIT(channel);
 
-    if (!valid) {
+    if (monitor->state[channel] != BMS_EXT_TEMP_PRESENT || !valid) {
         monitor->warn_ms[channel] = 0U;
         monitor->recover_ms[channel] = 0U;
         return;
@@ -205,6 +213,7 @@ int bms_temp_monitor_validate_config(const struct bms_temp_monitor_config *confi
         config->valid_min_degC < BMS_TEMP_VALID_MIN_DEGC ||
         config->valid_max_degC > BMS_TEMP_VALID_MAX_DEGC ||
         config->valid_min_degC >= config->valid_max_degC ||
+        config->warn_degC < 30.0F || config->warn_degC > 80.0F ||
         config->warn_degC > config->valid_max_degC ||
         config->recover_degC < config->valid_min_degC ||
         config->recover_degC >= config->warn_degC || config->present_confirm_ms == 0U ||
