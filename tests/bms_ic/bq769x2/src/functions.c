@@ -5,6 +5,7 @@
  */
 
 #include <bms/bms.h>
+#include <dt-bindings/bms_ic/bq769x2.h>
 #include <zephyr/drivers/emul.h>
 #include <zephyr/ztest.h>
 
@@ -422,6 +423,139 @@ ZTEST(bq769x2_functions, test_reject_invalid_fet_overtemp_protection)
                   bms_ic_configure(bms.ic_dev, &bms.ic_conf, BMS_IC_CONF_TEMP_LIMITS));
 }
 
+ZTEST(bq769x2_functions, test_reject_fractional_fet_overtemp_values)
+{
+    static const struct {
+        float limit;
+        float recovery;
+    } cases[] = {
+        {100.5F, 80.0F},
+        {100.0F, 80.5F},
+        {-100.5F, 80.0F},
+    };
+
+    for (size_t i = 0U; i < ARRAY_SIZE(cases); i++) {
+        bms.ic_conf.fet_ot_limit = cases[i].limit;
+        bms.ic_conf.fet_ot_recovery = cases[i].recovery;
+        bms.ic_conf.fet_ot_delay_s = 2U;
+
+        zassert_equal(-EINVAL,
+                      bms_ic_configure(bms.ic_dev, &bms.ic_conf,
+                                       BMS_IC_CONF_TEMP_LIMITS),
+                      "case %u accepted fractional OTF", i);
+    }
+}
+
+ZTEST(bq769x2_functions, test_reject_nonfinite_legacy_temperature_before_write)
+{
+    static const float values[] = {NAN, INFINITY, -INFINITY};
+
+    for (size_t field = 0U; field < 5U; field++) {
+        for (size_t value = 0U; value < ARRAY_SIZE(values); value++) {
+            bms.ic_conf.dis_ot_limit = 60.0F;
+            bms.ic_conf.dis_ut_limit = 0.0F;
+            bms.ic_conf.chg_ot_limit = 55.0F;
+            bms.ic_conf.chg_ut_limit = 0.0F;
+            bms.ic_conf.temp_limit_hyst = 5.0F;
+            bms.ic_conf.fet_ot_limit = 100.0F;
+            bms.ic_conf.fet_ot_recovery = 80.0F;
+            bms.ic_conf.fet_ot_delay_s = 2U;
+
+            switch (field) {
+                case 0:
+                    bms.ic_conf.dis_ot_limit = values[value];
+                    break;
+                case 1:
+                    bms.ic_conf.dis_ut_limit = values[value];
+                    break;
+                case 2:
+                    bms.ic_conf.chg_ot_limit = values[value];
+                    break;
+                case 3:
+                    bms.ic_conf.chg_ut_limit = values[value];
+                    break;
+                default:
+                    bms.ic_conf.temp_limit_hyst = values[value];
+                    break;
+            }
+
+            bq769x2_emul_set_data_mem(bms_ic_emul, BQ769X2_PROT_OTC_THRESHOLD,
+                                      0x5AU);
+            zassert_equal(-EINVAL,
+                          bms_ic_configure(bms.ic_dev, &bms.ic_conf,
+                                           BMS_IC_CONF_TEMP_LIMITS),
+                          "field %u case %u accepted", field, value);
+            zassert_equal(0x5AU,
+                          bq769x2_emul_get_data_mem(
+                              bms_ic_emul, BQ769X2_PROT_OTC_THRESHOLD),
+                          "field %u case %u wrote data memory", field, value);
+        }
+    }
+}
+
+ZTEST(bq769x2_functions, test_reject_unsupported_legacy_temperature_before_write)
+{
+    static const struct {
+        float dis_ot;
+        float dis_ut;
+        float chg_ot;
+        float chg_ut;
+        float hyst;
+    } cases[] = {
+        {120.1F, 0.0F, 55.0F, 0.0F, 5.0F},
+        {60.0F, -40.1F, 55.0F, 0.0F, 5.0F},
+        {60.0F, 0.0F, -0.1F, -40.0F, 5.0F},
+        {60.0F, 0.0F, 120.0F, 100.1F, 5.0F},
+        {60.0F, 0.0F, 55.0F, 0.0F, 0.9F},
+        {60.0F, 0.0F, 55.0F, 0.0F, 20.1F},
+        {19.0F, 0.0F, 55.0F, 0.0F, 5.0F},
+        {60.0F, 0.0F, 19.0F, 0.0F, 5.0F},
+    };
+
+    for (size_t i = 0U; i < ARRAY_SIZE(cases); i++) {
+        bms.ic_conf.dis_ot_limit = cases[i].dis_ot;
+        bms.ic_conf.dis_ut_limit = cases[i].dis_ut;
+        bms.ic_conf.chg_ot_limit = cases[i].chg_ot;
+        bms.ic_conf.chg_ut_limit = cases[i].chg_ut;
+        bms.ic_conf.temp_limit_hyst = cases[i].hyst;
+        bms.ic_conf.fet_ot_limit = 100.0F;
+        bms.ic_conf.fet_ot_recovery = 80.0F;
+        bms.ic_conf.fet_ot_delay_s = 2U;
+        bq769x2_emul_set_data_mem(bms_ic_emul, BQ769X2_PROT_OTC_THRESHOLD,
+                                  0x5AU);
+
+        zassert_equal(-EINVAL,
+                      bms_ic_configure(bms.ic_dev, &bms.ic_conf,
+                                       BMS_IC_CONF_TEMP_LIMITS),
+                      "case %u accepted unsupported tuple", i);
+        zassert_equal(0x5AU,
+                      bq769x2_emul_get_data_mem(
+                          bms_ic_emul, BQ769X2_PROT_OTC_THRESHOLD),
+                      "case %u wrote data memory", i);
+    }
+}
+
+ZTEST(bq769x2_functions, test_multifunction_pin_silent_drops_fail_activation)
+{
+    static const uint8_t pins[] = {
+        BQ769X2_PIN_TS1,
+        BQ769X2_PIN_DFETOFF,
+        BQ769X2_PIN_DCHG,
+    };
+
+    for (size_t i = 0U; i < ARRAY_SIZE(pins); i++) {
+        uint16_t address = BQ769X2_SET_CONF_CFETOFF + pins[i];
+
+        bq769x2_emul_set_data_mem(bms_ic_emul, address, 0U);
+        bq769x2_emul_drop_next_data_mem_write(bms_ic_emul, address);
+
+        zassert_equal(-EIO, bms_ic_set_mode(bms.ic_dev, BMS_IC_MODE_ACTIVE),
+                      "pin %u silent drop was accepted", pins[i]);
+        zassert_ok(bms_ic_set_mode(bms.ic_dev, BMS_IC_MODE_ACTIVE),
+                   "pin %u recovery activation failed", pins[i]);
+    }
+}
+
 ZTEST(bq769x2_functions, test_fet_overtemp_readback_mismatch_fails)
 {
     bms.ic_conf.fet_ot_limit = 100.0F;
@@ -507,7 +641,7 @@ ZTEST(bq769x2_functions, test_apply_temp_limits)
     bms.ic_conf.temp_limit_hyst = 0;
 
     err = bms_ic_configure(bms.ic_dev, &bms.ic_conf, BMS_IC_CONF_TEMP_LIMITS);
-    zassert_equal(-EIO, err); // should fail
+    zassert_equal(-EINVAL, err);
 
     bms.ic_conf.dis_ot_limit = 0;
     bms.ic_conf.dis_ut_limit = -50;
@@ -516,25 +650,7 @@ ZTEST(bq769x2_functions, test_apply_temp_limits)
     bms.ic_conf.temp_limit_hyst = 0;
 
     err = bms_ic_configure(bms.ic_dev, &bms.ic_conf, BMS_IC_CONF_TEMP_LIMITS);
-    zassert_equal(BMS_IC_CONF_TEMP_LIMITS, err);
-
-    zassert_equal(1, bms.ic_conf.temp_limit_hyst);
-
-    zassert_equal(0, bms.ic_conf.dis_ot_limit);
-    zassert_equal(0, (int8_t)bq769x2_emul_get_data_mem(bms_ic_emul, 0x929D));
-    zassert_equal(-1, (int8_t)bq769x2_emul_get_data_mem(bms_ic_emul, 0x929F));
-
-    zassert_equal(-40, bms.ic_conf.dis_ut_limit);
-    zassert_equal(-40, (int8_t)bq769x2_emul_get_data_mem(bms_ic_emul, 0x92A9));
-    zassert_equal(-39, (int8_t)bq769x2_emul_get_data_mem(bms_ic_emul, 0x92AB));
-
-    zassert_equal(0, bms.ic_conf.chg_ot_limit);
-    zassert_equal(0, (int8_t)bq769x2_emul_get_data_mem(bms_ic_emul, 0x929A));
-    zassert_equal(-1, (int8_t)bq769x2_emul_get_data_mem(bms_ic_emul, 0x929C));
-
-    zassert_equal(-40, bms.ic_conf.chg_ut_limit);
-    zassert_equal(-40, (int8_t)bq769x2_emul_get_data_mem(bms_ic_emul, 0x92A6));
-    zassert_equal(-39, (int8_t)bq769x2_emul_get_data_mem(bms_ic_emul, 0x92A8));
+    zassert_equal(-EINVAL, err);
 
     // max
     bms.ic_conf.dis_ot_limit = 120;
@@ -572,29 +688,26 @@ ZTEST(bq769x2_functions, test_apply_temp_limits)
     bms.ic_conf.temp_limit_hyst = 30;
 
     err = bms_ic_configure(bms.ic_dev, &bms.ic_conf, BMS_IC_CONF_TEMP_LIMITS);
-    zassert_equal(BMS_IC_CONF_TEMP_LIMITS, err);
+    zassert_equal(-EINVAL, err);
 
-    zassert_equal(20, bms.ic_conf.temp_limit_hyst);
-
-    zassert_equal(120, bms.ic_conf.dis_ot_limit);
     zassert_equal(120, (int8_t)bq769x2_emul_get_data_mem(bms_ic_emul, 0x929D));
     zassert_equal(100, (int8_t)bq769x2_emul_get_data_mem(bms_ic_emul, 0x929F));
-
-    zassert_equal(100, bms.ic_conf.dis_ut_limit);
     zassert_equal(100, (int8_t)bq769x2_emul_get_data_mem(bms_ic_emul, 0x92A9));
     zassert_equal(120, (int8_t)bq769x2_emul_get_data_mem(bms_ic_emul, 0x92AB));
-
-    zassert_equal(120, bms.ic_conf.chg_ot_limit);
     zassert_equal(120, (int8_t)bq769x2_emul_get_data_mem(bms_ic_emul, 0x929A));
     zassert_equal(100, (int8_t)bq769x2_emul_get_data_mem(bms_ic_emul, 0x929C));
-
-    zassert_equal(100, bms.ic_conf.chg_ut_limit);
     zassert_equal(100, (int8_t)bq769x2_emul_get_data_mem(bms_ic_emul, 0x92A6));
     zassert_equal(120, (int8_t)bq769x2_emul_get_data_mem(bms_ic_emul, 0x92A8));
 
     // check if the protection was enabled
     zassert_equal((1U << 0) | (1U << 1) | (1U << 4) | (1U << 5) | BIT(7),
                   bq769x2_emul_get_data_mem(bms_ic_emul, 0x9262));
+
+    bms.ic_conf.dis_ot_limit = 60.0F;
+    bms.ic_conf.dis_ut_limit = 0.0F;
+    bms.ic_conf.chg_ot_limit = 55.0F;
+    bms.ic_conf.chg_ut_limit = 0.0F;
+    bms.ic_conf.temp_limit_hyst = 5.0F;
 }
 
 ZTEST(bq769x2_functions, test_read_shunt_temp)

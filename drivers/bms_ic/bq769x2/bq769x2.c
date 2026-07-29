@@ -224,10 +224,26 @@ static int bq769x2_configure_cell_uvp(const struct device *dev, struct bms_ic_co
 static bool bq769x2_fet_ot_config_valid(const struct bms_ic_conf *conf)
 {
     return isfinite(conf->fet_ot_limit) && isfinite(conf->fet_ot_recovery)
+           && truncf(conf->fet_ot_limit) == conf->fet_ot_limit
+           && truncf(conf->fet_ot_recovery) == conf->fet_ot_recovery
            && conf->fet_ot_limit >= 80.0F && conf->fet_ot_limit <= 120.0F
            && conf->fet_ot_recovery >= 60.0F
            && conf->fet_ot_recovery <= conf->fet_ot_limit - 10.0F
            && conf->fet_ot_delay_s >= 1U && conf->fet_ot_delay_s <= 10U;
+}
+
+static bool bq769x2_legacy_temp_config_valid(const struct bms_ic_conf *conf)
+{
+    return isfinite(conf->dis_ot_limit) && isfinite(conf->dis_ut_limit)
+           && isfinite(conf->chg_ot_limit) && isfinite(conf->chg_ut_limit)
+           && isfinite(conf->temp_limit_hyst)
+           && conf->dis_ot_limit >= 0.0F && conf->dis_ot_limit <= 120.0F
+           && conf->chg_ot_limit >= 0.0F && conf->chg_ot_limit <= 120.0F
+           && conf->dis_ut_limit >= -40.0F && conf->dis_ut_limit <= 100.0F
+           && conf->chg_ut_limit >= -40.0F && conf->chg_ut_limit <= 100.0F
+           && conf->temp_limit_hyst >= 1.0F && conf->temp_limit_hyst <= 20.0F
+           && conf->dis_ot_limit >= conf->dis_ut_limit + 20.0F
+           && conf->chg_ot_limit >= conf->chg_ut_limit + 20.0F;
 }
 
 static int bq769x2_configure_temp_limits(const struct device *dev, struct bms_ic_conf *ic_conf)
@@ -607,6 +623,16 @@ static int bq769x2_init_config(const struct device *dev)
         err |= bq769x2_datamem_write_u1(dev, BQ769X2_SET_CONF_CFETOFF + i, config->pin_config[i]);
     }
 
+    for (int i = 0; i < ARRAY_SIZE(config->pin_config); i++) {
+        uint8_t pin_config_readback = 0U;
+
+        err |= bq769x2_datamem_read_u1(
+            dev, BQ769X2_SET_CONF_CFETOFF + i, &pin_config_readback);
+        if (pin_config_readback != config->pin_config[i]) {
+            err = -EIO;
+        }
+    }
+
     /* Configure REG0 (pre-regulator for REG1/2) */
     err |= bq769x2_datamem_write_u1(dev, BQ769X2_SET_CONF_REG0, config->reg0_config);
 
@@ -638,7 +664,9 @@ static int bms_ic_bq769x2_configure(const struct device *dev, struct bms_ic_conf
         }
     }
 
-    if (flags & BMS_IC_CONF_TEMP_LIMITS && !bq769x2_fet_ot_config_valid(ic_conf)) {
+    if (flags & BMS_IC_CONF_TEMP_LIMITS
+        && (!bq769x2_legacy_temp_config_valid(ic_conf)
+            || !bq769x2_fet_ot_config_valid(ic_conf))) {
         return -EINVAL;
     }
 
