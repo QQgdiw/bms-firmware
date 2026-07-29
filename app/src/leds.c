@@ -71,7 +71,7 @@ void leds_update()
         leds_chg_set(0);
     }
     else {
-        if (bms_chg_error(bms.ic_data.error_flags)) {
+        if (bms_chg_error(bms_effective_error_flags(&bms))) {
             // quick flash
             leds_chg_set(count % 2);
         }
@@ -100,7 +100,7 @@ void leds_update()
         leds_dis_set(0);
     }
     else {
-        if (bms_dis_error(bms.ic_data.error_flags)) {
+        if (bms_dis_error(bms_effective_error_flags(&bms))) {
             // quick flash
             leds_dis_set(count % 2);
         }

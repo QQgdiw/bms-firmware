@@ -19,6 +19,7 @@ extern "C" {
 #include <drivers/bms_ic.h>
 
 #include "bms_common.h"
+#include "temp_monitor.h"
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -89,6 +90,15 @@ struct bms_context
 
     /** BMS IC data read from the device. */
     struct bms_ic_data ic_data;
+
+    /** External temperature probe monitoring state. */
+    struct bms_temp_monitor temp_monitor;
+    /** Severe errors that require explicit manual recovery. */
+    uint32_t latched_error_flags;
+    /** Non-fatal warning telemetry. */
+    uint32_t warning_flags;
+    /** Time spent continuously inside the thermal recovery envelope. */
+    uint32_t thermal_recovery_ms;
 };
 
 /**
@@ -160,6 +170,28 @@ bool bms_chg_allowed(struct bms_context *bms);
  * @returns true if no discharging error flags are set
  */
 bool bms_dis_allowed(struct bms_context *bms);
+
+/**
+ * Combine current BMS IC errors with latched severe errors.
+ */
+uint32_t bms_effective_error_flags(const struct bms_context *bms);
+
+/**
+ * Update external probe warnings and severe on-board thermal protection.
+ *
+ * @param bms Pointer to BMS object.
+ * @param temperatures_fresh Whether the current temperature sample was read successfully.
+ * @param elapsed_ms Time elapsed since the previous update.
+ */
+void bms_temperature_update(struct bms_context *bms, bool temperatures_fresh,
+                            uint32_t elapsed_ms);
+
+/**
+ * Manually clear severe thermal latches after the recovery interval.
+ *
+ * @returns 0 on success, -EBUSY while recovery conditions are not met.
+ */
+int bms_clear_thermal_shutdown(struct bms_context *bms);
 
 #ifdef __cplusplus
 }

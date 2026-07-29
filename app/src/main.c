@@ -63,6 +63,10 @@ int main(void)
             LOG_ERR("Failed to read data from BMS IC: %d", err);
         }
 
+        bool temperatures_fresh = (err == 0);
+        bms_temperature_update(&bms, temperatures_fresh,
+                               CONFIG_BMS_IC_POLLING_INTERVAL_MS);
+
         bms_soc_update(&bms);
 
         bms_state_machine(&bms);

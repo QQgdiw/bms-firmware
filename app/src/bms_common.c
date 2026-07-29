@@ -9,9 +9,17 @@
 
 #include "helper.h"
 
+#include <errno.h>
+#include <math.h>
 #include <stdio.h>
 
 LOG_MODULE_REGISTER(bms, CONFIG_LOG_DEFAULT_LEVEL);
+
+#define BMS_BOARD_TEMP_VALID_MIN_DEGC (-40.0F)
+#define BMS_BOARD_TEMP_VALID_MAX_DEGC 125.0F
+#define BMS_THERMAL_RECOVERY_DEGC      80.0F
+#define BMS_THERMAL_RECOVERY_CURRENT_A 1.0F
+#define BMS_THERMAL_RECOVERY_TIME_MS   30000U
 
 static const float ocv_lfp[NUM_OCV_POINTS] = {
     3.392F, 3.314F, 3.309F, 3.308F, 3.304F, 3.296F, 3.283F, 3.275F, 3.271F, 3.268F, 3.265F,
@@ -67,9 +75,17 @@ void bms_init_config(struct bms_context *bms, enum bms_cell_type type, float nom
     bms->ic_conf.chg_ut_limit = 0;
     bms->ic_conf.chg_ot_limit = 45;
     bms->ic_conf.temp_limit_hyst = 5;
+    bms->ic_conf.fet_ot_limit = 100.0F;
+    bms->ic_conf.fet_ot_recovery = 80.0F;
+    bms->ic_conf.fet_ot_delay_s = 2U;
 
     bms->ic_conf.cell_ov_delay_ms = 2000;
     bms->ic_conf.cell_uv_delay_ms = 2000;
+
+    bms_temp_monitor_init(&bms->temp_monitor);
+    bms->latched_error_flags = 0U;
+    bms->warning_flags = 0U;
+    bms->thermal_recovery_ms = 0U;
 
     bms->ocv_points = ocv_points;
     bms->soc_points = soc_points;
@@ -215,7 +231,8 @@ bool bms_chg_error(uint32_t error_flags)
     return error_flags
            & (BMS_ERR_CELL_OVERVOLTAGE | BMS_ERR_CHG_OVERCURRENT | BMS_ERR_OPEN_WIRE
               | BMS_ERR_CHG_UNDERTEMP | BMS_ERR_CHG_OVERTEMP | BMS_ERR_INT_OVERTEMP
-              | BMS_ERR_CELL_FAILURE | BMS_ERR_CHG_OFF);
+              | BMS_ERR_CELL_FAILURE | BMS_ERR_CHG_OFF | BMS_ERR_FET_OVERTEMP
+              | BMS_ERR_TEMP_SENSOR_FAILURE);
 }
 
 bool bms_dis_error(uint32_t error_flags)
@@ -223,17 +240,99 @@ bool bms_dis_error(uint32_t error_flags)
     return error_flags
            & (BMS_ERR_CELL_UNDERVOLTAGE | BMS_ERR_SHORT_CIRCUIT | BMS_ERR_DIS_OVERCURRENT
               | BMS_ERR_OPEN_WIRE | BMS_ERR_DIS_UNDERTEMP | BMS_ERR_DIS_OVERTEMP
-              | BMS_ERR_INT_OVERTEMP | BMS_ERR_CELL_FAILURE | BMS_ERR_DIS_OFF);
+              | BMS_ERR_INT_OVERTEMP | BMS_ERR_CELL_FAILURE | BMS_ERR_DIS_OFF
+              | BMS_ERR_FET_OVERTEMP | BMS_ERR_TEMP_SENSOR_FAILURE);
+}
+
+uint32_t bms_effective_error_flags(const struct bms_context *bms)
+{
+    return bms->ic_data.error_flags | bms->latched_error_flags;
+}
+
+static bool valid_board_temperature(float temperature)
+{
+    return isfinite(temperature) && temperature >= BMS_BOARD_TEMP_VALID_MIN_DEGC
+           && temperature <= BMS_BOARD_TEMP_VALID_MAX_DEGC;
+}
+
+static uint32_t add_elapsed_saturated(uint32_t total, uint32_t elapsed)
+{
+    if (UINT32_MAX - total < elapsed) {
+        return UINT32_MAX;
+    }
+
+    return total + elapsed;
+}
+
+void bms_temperature_update(struct bms_context *bms, bool temperatures_fresh,
+                            uint32_t elapsed_ms)
+{
+    bool board_temperatures_valid = true;
+    bool board_temperatures_cool = true;
+    bool current_is_low = false;
+
+    bms_temp_monitor_update(&bms->temp_monitor, bms->ic_data.cell_temps,
+                            bms->ic_data.used_thermistors, temperatures_fresh, elapsed_ms);
+    bms->warning_flags =
+        bms->temp_monitor.overtemp_mask | bms->temp_monitor.disconnected_latched_mask;
+
+    if (bms->ic_data.error_flags & BMS_ERR_FET_OVERTEMP) {
+        bms->latched_error_flags |= BMS_ERR_FET_OVERTEMP;
+    }
+
+#ifdef CONFIG_BMS_IC_SWITCHES
+    board_temperatures_valid =
+        board_temperatures_valid && valid_board_temperature(bms->ic_data.mosfet_temp);
+    board_temperatures_cool =
+        board_temperatures_cool && bms->ic_data.mosfet_temp < BMS_THERMAL_RECOVERY_DEGC;
+#endif
+#ifdef CONFIG_BMS_IC_SHUNT_TEMP
+    board_temperatures_valid =
+        board_temperatures_valid && valid_board_temperature(bms->ic_data.shunt_temp);
+    board_temperatures_cool =
+        board_temperatures_cool && bms->ic_data.shunt_temp < BMS_THERMAL_RECOVERY_DEGC;
+#endif
+#ifdef CONFIG_BMS_IC_CURRENT_MONITORING
+    current_is_low = fabsf(bms->ic_data.current) < BMS_THERMAL_RECOVERY_CURRENT_A;
+#endif
+
+    if (temperatures_fresh && !board_temperatures_valid) {
+        bms->latched_error_flags |= BMS_ERR_TEMP_SENSOR_FAILURE;
+    }
+
+    if ((bms->latched_error_flags
+         & (BMS_ERR_FET_OVERTEMP | BMS_ERR_TEMP_SENSOR_FAILURE))
+        && temperatures_fresh && board_temperatures_valid && board_temperatures_cool
+        && current_is_low) {
+        bms->thermal_recovery_ms =
+            add_elapsed_saturated(bms->thermal_recovery_ms, elapsed_ms);
+    }
+    else {
+        bms->thermal_recovery_ms = 0U;
+    }
+}
+
+int bms_clear_thermal_shutdown(struct bms_context *bms)
+{
+    if (bms->thermal_recovery_ms < BMS_THERMAL_RECOVERY_TIME_MS) {
+        return -EBUSY;
+    }
+
+    bms->latched_error_flags &=
+        ~(BMS_ERR_FET_OVERTEMP | BMS_ERR_TEMP_SENSOR_FAILURE);
+    bms->thermal_recovery_ms = 0U;
+
+    return 0;
 }
 
 bool bms_chg_allowed(struct bms_context *bms)
 {
-    return !bms_chg_error(bms->ic_data.error_flags & ~BMS_ERR_CHG_OFF) && !bms->full
+    return !bms_chg_error(bms_effective_error_flags(bms) & ~BMS_ERR_CHG_OFF) && !bms->full
            && bms->chg_enable;
 }
 
 bool bms_dis_allowed(struct bms_context *bms)
 {
-    return !bms_dis_error(bms->ic_data.error_flags & ~BMS_ERR_DIS_OFF) && !bms->empty
+    return !bms_dis_error(bms_effective_error_flags(bms) & ~BMS_ERR_DIS_OFF) && !bms->empty
            && bms->dis_enable;
 }

@@ -45,7 +45,7 @@ void oled_overview_screen()
     len = snprintf(buf, sizeof(buf), "SOC:%.0f", (double)bms.soc);
     cfb_print(oled_dev, buf, 64, 40);
 
-    len = snprintf(buf, sizeof(buf), "Err:0x%X", bms.ic_data.error_flags);
+    len = snprintf(buf, sizeof(buf), "Err:0x%X", bms_effective_error_flags(&bms));
     cfb_print(oled_dev, buf, 0, 52);
 
     cfb_framebuffer_finalize(oled_dev);
