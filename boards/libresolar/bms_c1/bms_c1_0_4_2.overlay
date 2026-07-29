@@ -33,7 +33,19 @@
 &bq76952 {
 	parallel-fets;
 	auto-pdsg;
-	dfetoff-pin-config = <0x07>;
+	/* Optional external 10k/B3435 NTCs: measure only, no BQ hardware protection. */
+	ts1-pin-config = <0x0B>;
+	ts3-pin-config = <0x0B>;
+	hdq-pin-config = <0x0B>;
+	cfetoff-pin-config = <0x0B>;
+	/* Schematic TEMP_DCHG is physically connected to DDSG. */
+	ddsg-pin-config = <0x0B>;
+	cell-temp-pins = <BQ769X2_PIN_TS1 BQ769X2_PIN_TS3 BQ769X2_PIN_HDQ
+			  BQ769X2_PIN_CFETOFF BQ769X2_PIN_DDSG>;
+
+	/* Fixed onboard MOSFET and shunt NTCs share BQ OTF protection. */
+	dchg-pin-config = <0x0F>;
+	dfetoff-pin-config = <0x0F>;
 	shunt-temp-pin = <BQ769X2_PIN_DFETOFF>;
 	shunt-resistor-uohm = <200>;
 	pdsg-timeout-ms = <2500>;

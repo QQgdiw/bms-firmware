@@ -12,6 +12,6 @@ config HEAP_MEM_POOL_SIZE
 if BMS_IC
 
 config BMS_IC_MAX_THERMISTORS
-	default 2
+	default 5
 
 endif # BMS_IC
