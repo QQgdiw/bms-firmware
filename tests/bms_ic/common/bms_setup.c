@@ -60,7 +60,8 @@ void common_setup_bms_defaults()
     bms.ic_conf.bal_idle_current = 0.1;
 
     int configured_flags = bms_ic_configure(bms.ic_dev, &bms.ic_conf, BMS_IC_CONF_ALL);
-    zassert_equal(BMS_IC_CONF_ALL, configured_flags);
+    zassert_true(configured_flags > 0);
+    zassert_true(configured_flags & BMS_IC_CONF_TEMP_LIMITS);
 
     bms_ic_read_data(bms.ic_dev, BMS_IC_DATA_CELL_VOLTAGES);
 

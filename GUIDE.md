@@ -225,6 +225,8 @@ bash bms-firmware/scripts/wsl/check-bms-c1-v042-sysbuild.sh \
 
 只有输出 `MCUboot@0x0, app@0x10000` 才能继续烧录。如果两者都是 `0x10000`，App 会在第二次写入时擦除并覆盖 MCUboot。
 
+这项检查只证明本次 Sysbuild 的编译、分区和产物映射正确，不证明镜像已经写入实物，也不证明 MCUboot 或 App 已在实物上启动。本轮离线验证不得写成“已烧录”或“已启动”。
+
 当前 MCUboot 配置关闭了 `CONFIG_SERIAL`、`CONFIG_CONSOLE` 和 `CONFIG_BOOT_BANNER`，所以 MCUboot 阶段没有串口启动日志属于预期行为。地址修复后的可观察成功标准是 MCUboot 跳转后出现 App 的 USB console，而不是必须看到 MCUboot banner。
 
 中间文件还包括 `CMakeCache.txt`、`build.ninja`、生成的 DTS、Kconfig 和 `runners.yaml`。不要手工删除单个生成文件；需要干净重建时重新运行构建脚本，脚本会使用 `--pristine=always`。
@@ -242,8 +244,19 @@ west flash -d /home/crocodile/workspaces/bms-firmware/build/bms-c1-v0.4.2
 sysbuild 镜像：
 
 ```bash
-west flash -d /home/crocodile/workspaces/bms-firmware/build/bms-c1-v0.4.2-sysbuild
+bash bms-firmware/scripts/wsl/check-bms-c1-v042-sysbuild.sh \
+  build/bms-c1-v0.4.2-sysbuild
+
+# 只读检查两个 domain 各自将使用的文件和地址。
+west flash -d build/bms-c1-v0.4.2-sysbuild --domain mcuboot -H
+west flash -d build/bms-c1-v0.4.2-sysbuild --domain app -H
+
+# 接入实物并进入 ROM bootloader 后，按顺序明确写入两个 domain。
+west flash -d build/bms-c1-v0.4.2-sysbuild --domain mcuboot --no-rebuild
+west flash -d build/bms-c1-v0.4.2-sysbuild --domain app --no-rebuild
 ```
+
+`mcuboot -H` 必须显示 `mcuboot/zephyr/zephyr.bin` 和地址 `0x0`，`app -H` 必须显示 `app/zephyr/zephyr.signed.bin` 和地址 `0x10000`。不要只运行不带 `--domain` 的 `west flash -d <sysbuild>` 后假定两个镜像都已写入；当前 west 会要求选择一个 domain。两条烧录命令都成功后，断电重启并检查 App 的 USB console，才能记录实物启动结果。
 
 ### MCUboot/OTA 镜像
 
@@ -272,6 +285,52 @@ python ../thingset-zephyr-sdk/scripts/thingset-dfu-can.py \
 4. 确认 ESP32-C3 原生 USB 设备已经出现在主机中。
 5. 先观察启动日志，再连接高压电池或大电流负载。
 6. BQ76952 通讯、单体电压、温度和零电流读数合理后，才进入功率路径测试。
+
+### v0.4.2 低功率温度保护验收
+
+以下步骤只使用 USB、限流辅助电源、万用表和电阻箱或绝缘良好的测试电阻。全程断开大电流充电器、动力负载和电机，不做带载加热，也不允许 CHG/DSG 回路传输大电流。电阻值是 10 kΩ/B3435 NTC 在相应温度附近的等效阻值：
+
+| 温度 | NTC 等效电阻 |
+|---:|---:|
+| 25°C | 10.0 kΩ |
+| 40°C | 5.76 kΩ |
+| 45°C | 4.85 kΩ |
+| 80°C | 1.66 kΩ |
+| 100°C | 0.99 kΩ |
+
+外接通道索引和 BQ76952 引脚映射如下；`TEMP_DCHG` 在原理图上实际连接到 DDSG：
+
+| 接口索引 | BQ76952 引脚 | mask bit |
+|---:|---|---:|
+| 0 | TS1 | `BIT(0)` |
+| 1 | TS3 | `BIT(1)` |
+| 2 | HDQ | `BIT(2)` |
+| 3 | CFETOFF | `BIT(3)` |
+| 4 | DDSG / `TEMP_DCHG` | `BIT(4)` |
+
+逐路验证接口 0 到 4，不要用一条通道的结果推断其他通道：
+
+1. 上电时保持该接口开路，确认对应位暂时不出现在 `rExtTempPresentMask`。启动时从未接入的可选探头应视为缺席，不应仅因开路产生断线历史。
+2. 热插入 10.0 kΩ，保持至少 5 秒并确认 `rCellTemps_degC` 接近 25°C、`rExtTempPresentMask` 对应位为 1。
+3. 在保持无负载的条件下热拔为开路，保持至少 3 秒；确认 `rExtTempHistoryMask` 对应位锁存。重新接回 10.0 kΩ 后 present 状态应恢复，但断线历史在本次运行中仍保持。这个外接探头事件是 warning，不应触发 `rThermalShutdownLatched`，放电允许状态也不应因该 warning 单独关闭。
+4. 换成 4.85 kΩ，保持至少 3 秒；确认约 45°C，`rExtTempOvertempMask` 对应位置 1。
+5. 换成 5.76 kΩ，保持至少 10 秒；确认约 40°C，过温 warning 按迟滞恢复。
+6. 短接该输入只用于短时验证越界/无效检测；确认 `rExtTempInvalidMask` 对应位后立即恢复 10.0 kΩ。不要让短路夹具接触其他网络。
+
+五路均应分别完成上述开路、10 kΩ、4.85 kΩ、5.76 kΩ和短路检查，并记录实际温度、四个 mask 和放电允许状态。外接探头只参与测量和 warning；它们不等同于板载 OTF 硬件保护通道。
+
+板载 DCHG 和 DFETOFF NTC 分别用于 MOSFET 与分流器温度保护。只能在无负载条件下使用可控电阻替代、经计算的并联电阻或局部低功率加热模拟；表中阻值是引脚看到的目标等效阻值，不是有原 NTC 时可直接并联的电阻值。断电测量并确认等效阻值后再上电：
+
+1. 先确认 `sFetOTLimit_degC=100`、`sFetOTRecovery_degC=80`、`sFetOTDelay_s=2`，并记录正常温度下的 CHG/DSG 栅极电压。
+2. 分别对 DCHG、DFETOFF 模拟约 100°C（目标等效值约 0.99 kΩ）并持续超过 2 秒。确认 OTF 错误出现、`rThermalShutdownLatched` 置位、充放电逻辑均被禁止。
+3. 用万用表或示波器相对正确的板级参考点直接测量 CHG/DSG MOS 栅极，确认实际功率 MOS 已关闭。BQ76952 的 `FET_CONTROL` 是 write-only；软件或仿真只能证明关断命令已送达，不能用缓存命令值替代实际 MOS 状态测量。
+4. 恢复到约 80°C（1.66 kΩ）后确认不会自动重新开启。应用层恢复条件使用严格的 `<80°C`，因此恰好 80°C 仍不能人工清除。
+5. 让 MOSFET 与分流器温度都低于 80°C、温度数据持续新鲜至少 30 秒，并确认绝对电流 `<1 A`，然后调用 `xClearThermalShutdown`。只有这些条件同时满足时才应清除锁存；清除后仍先保持无负载，只验证栅极控制。
+6. 分别在温度仍为 80°C 或以上、冷却不足 30 秒、`|I|>=1 A`、温度数据无效或不新鲜时调用一次，确认人工清除被拒绝。
+
+持续 I2C 或配置错误必须按 fail-closed 验收。只用可控故障注入夹具、调试固件或 native_sim emulator 制造错误，不要直接短接 SDA/SCL：启动前应先建立关断基线；连续激活、配置、回读或写入失败后，状态机必须停留在 shutdown，`BMS_ERR_TEMP_CONFIG_FAILURE` 保持锁存，充电和放电逻辑均不允许。若 `FET_CONTROL` 写入本身也失败，只能证明固件报告失败并继续保持逻辑禁止，不能声称 MOS 已物理关断；仍需板级测量栅极，并在测量不明确时立即断开板上电源。
+
+完成上述步骤前，只能记录“离线和低功率模拟准备完成，实物温度保护尚未验收”。实物验收至少包括五路映射与热插拔、45/40°C warning 迟滞、已接入通道断线锁存但放电保持、DCHG/DFETOFF OTF 关断、80°C 以下仍保持应用层锁存，以及人工清除的成功和拒绝条件。
 
 ## 8. 串口日志
 
