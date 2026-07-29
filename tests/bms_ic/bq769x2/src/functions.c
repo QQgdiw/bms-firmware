@@ -609,6 +609,21 @@ ZTEST(bq769x2_functions, test_read_shunt_temp)
     zassert_within(25.0F, bms.ic_data.shunt_temp, 0.1F);
 }
 
+ZTEST(bq769x2_functions, test_failed_fet_control_write_does_not_commit_switch_state)
+{
+    zassert_ok(
+        bms_ic_set_switches(bms.ic_dev, BMS_SWITCH_CHG | BMS_SWITCH_DIS, true));
+    bq769x2_emul_fail_next_data_mem_write(bms_ic_emul, BQ769X2_SUBCMD_FET_CONTROL);
+
+    zassert_equal(-EIO, bms_ic_set_switches(bms.ic_dev, BMS_SWITCH_DIS, false));
+    zassert_ok(bms_ic_set_switches(bms.ic_dev, BMS_SWITCH_CHG, false));
+
+    uint8_t fet_control =
+        bq769x2_emul_get_data_mem(bms_ic_emul, BQ769X2_SUBCMD_FET_CONTROL);
+    zassert_false(fet_control & BIT(0));
+    zassert_true(fet_control & BIT(2));
+}
+
 static void *bq769x2_setup(void)
 {
     common_setup_bms_defaults(&bms);

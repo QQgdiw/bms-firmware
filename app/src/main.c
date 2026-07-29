@@ -37,14 +37,9 @@ int main(void)
 
     bms_ic_assign_data(bms.ic_dev, &bms.ic_data);
 
-    err = bms_ic_set_mode(bms.ic_dev, BMS_IC_MODE_ACTIVE);
-    if (err != 0) {
-        LOG_ERR("Failed to activate BMS IC: %d", err);
-    }
-
-    err = bms_startup_configure(&bms);
+    err = bms_startup(&bms);
     if (err < 0) {
-        LOG_ERR("Failed to configure BMS IC: %d", err);
+        LOG_ERR("Failed to start BMS IC safely: %d", err);
         return err;
     }
 
@@ -74,7 +69,10 @@ int main(void)
 
         if (button_pressed_for_3s()) {
             LOG_WRN("Button pressed for 3s: shutdown...");
-            bms_shutdown(&bms);
+            err = bms_shutdown(&bms);
+            if (err < 0) {
+                LOG_ERR("Failed to switch off BMS FETs: %d", err);
+            }
             /*
              * Wait another 10s for the user to release the button again before actually turning off
              * the BMS IC (otherwise it will immediately restart).

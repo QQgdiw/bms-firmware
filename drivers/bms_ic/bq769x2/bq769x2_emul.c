@@ -33,6 +33,7 @@ struct bq769x0_emul_data
     uint32_t cur_reg;
     uint16_t drop_write_address;
     uint16_t fail_write_address;
+    uint32_t fail_write_count;
 };
 
 struct bq769x0_emul_cfg
@@ -75,11 +76,18 @@ void bq769x2_emul_drop_next_data_mem_write(const struct emul *target, uint16_t a
     em_data->drop_write_address = address;
 }
 
-void bq769x2_emul_fail_next_data_mem_write(const struct emul *target, uint16_t address)
+void bq769x2_emul_fail_data_mem_writes(const struct emul *target, uint16_t address,
+                                       uint32_t count)
 {
     struct bq769x0_emul_data *em_data = target->data;
 
     em_data->fail_write_address = address;
+    em_data->fail_write_count = count;
+}
+
+void bq769x2_emul_fail_next_data_mem_write(const struct emul *target, uint16_t address)
+{
+    bq769x2_emul_fail_data_mem_writes(target, address, 1U);
 }
 
 /*
@@ -127,8 +135,11 @@ static int bq769x0_emul_write_bytes(const struct emul *em, const uint8_t reg_add
             return -EINVAL;
         }
 
-        if (data_addr == em_data->fail_write_address) {
-            em_data->fail_write_address = UINT16_MAX;
+        if (data_addr == em_data->fail_write_address && em_data->fail_write_count > 0U) {
+            em_data->fail_write_count--;
+            if (em_data->fail_write_count == 0U) {
+                em_data->fail_write_address = UINT16_MAX;
+            }
             return -EIO;
         }
         else if (data_addr == em_data->drop_write_address) {
@@ -228,6 +239,7 @@ static int bq769x2_emul_init(const struct emul *target, const struct device *par
 
     em_data->drop_write_address = UINT16_MAX;
     em_data->fail_write_address = UINT16_MAX;
+    em_data->fail_write_count = 0U;
 
     return 0;
 }

@@ -107,6 +107,23 @@ static void assert_startup_failure_is_fail_closed(int expected_ret)
                  & BIT(0));
     zassert_true(bq769x2_emul_get_data_mem(bms_ic_emul, BQ769X2_SUBCMD_FET_CONTROL)
                  & BIT(2));
+    zassert_equal(-EBUSY, bms_clear_thermal_shutdown(&bms));
+    zassert_true(bms.latched_error_flags & BMS_ERR_TEMP_CONFIG_FAILURE);
+}
+
+ZTEST(state_machine, test_shutdown_reports_persistent_fet_control_failure)
+{
+    prepare_enabled_fets_for_startup_failure();
+    bq769x2_emul_fail_data_mem_writes(bms_ic_emul, BQ769X2_SUBCMD_FET_CONTROL, 2U);
+
+    int ret = bms_shutdown(&bms);
+
+    zassert_equal(-EIO, ret);
+    zassert_equal(BMS_STATE_SHUTDOWN, bms.state);
+    zassert_false(bq769x2_emul_get_data_mem(bms_ic_emul, BQ769X2_SUBCMD_FET_CONTROL)
+                  & BIT(0));
+    zassert_false(bq769x2_emul_get_data_mem(bms_ic_emul, BQ769X2_SUBCMD_FET_CONTROL)
+                  & BIT(2));
 }
 
 ZTEST(state_machine, test_startup_config_success_returns_without_shutdown)
@@ -118,12 +135,60 @@ ZTEST(state_machine, test_startup_config_success_returns_without_shutdown)
     zassert_false(bms.latched_error_flags & BMS_ERR_TEMP_CONFIG_FAILURE);
 }
 
+ZTEST(state_machine, test_startup_active_failure_does_not_continue_to_configure)
+{
+    init_conf();
+    bq769x2_emul_set_data_mem(bms_ic_emul, BQ769X2_PROT_OTF_THRESHOLD, 0U);
+    bq769x2_emul_fail_next_data_mem_write(bms_ic_emul, BQ769X2_CAL_CURR_CC_GAIN);
+
+    int ret = bms_startup(&bms);
+
+    zassert_equal(-EIO, ret);
+    zassert_equal(BMS_STATE_SHUTDOWN, bms.state);
+    zassert_true(bms.latched_error_flags & BMS_ERR_TEMP_CONFIG_FAILURE);
+    zassert_equal(0U,
+                  bq769x2_emul_get_data_mem(bms_ic_emul, BQ769X2_PROT_OTF_THRESHOLD));
+}
+
+ZTEST(state_machine, test_startup_fet_off_precondition_failure_stops_configuration)
+{
+    prepare_enabled_fets_for_startup_failure();
+    bq769x2_emul_set_data_mem(bms_ic_emul, BQ769X2_PROT_OTF_THRESHOLD, 0U);
+    bq769x2_emul_fail_data_mem_writes(bms_ic_emul, BQ769X2_SUBCMD_FET_CONTROL, 2U);
+
+    int ret = bms_startup_configure(&bms);
+
+    zassert_equal(-EIO, ret);
+    zassert_equal(BMS_STATE_SHUTDOWN, bms.state);
+    zassert_true(bms.latched_error_flags & BMS_ERR_TEMP_CONFIG_FAILURE);
+    zassert_equal(0U,
+                  bq769x2_emul_get_data_mem(bms_ic_emul, BQ769X2_PROT_OTF_THRESHOLD));
+    zassert_false(bq769x2_emul_get_data_mem(bms_ic_emul, BQ769X2_SUBCMD_FET_CONTROL)
+                  & BIT(0));
+    zassert_false(bq769x2_emul_get_data_mem(bms_ic_emul, BQ769X2_SUBCMD_FET_CONTROL)
+                  & BIT(2));
+}
+
 ZTEST(state_machine, test_startup_otf_write_failure_is_fail_closed)
 {
     prepare_enabled_fets_for_startup_failure();
     bq769x2_emul_fail_next_data_mem_write(bms_ic_emul, BQ769X2_PROT_OTF_THRESHOLD);
 
     assert_startup_failure_is_fail_closed(-EIO);
+}
+
+ZTEST(state_machine, test_startup_non_otf_write_failure_is_fail_closed)
+{
+    prepare_enabled_fets_for_startup_failure();
+    bq769x2_emul_set_data_mem(bms_ic_emul, BQ769X2_PROT_COV_THRESHOLD, 0U);
+    bq769x2_emul_set_data_mem(bms_ic_emul, BQ769X2_PROT_CUV_THRESHOLD, 0U);
+    bq769x2_emul_fail_next_data_mem_write(bms_ic_emul, BQ769X2_PROT_CUV_THRESHOLD);
+
+    assert_startup_failure_is_fail_closed(-EIO);
+    zassert_equal(72U,
+                  bq769x2_emul_get_data_mem(bms_ic_emul, BQ769X2_PROT_COV_THRESHOLD));
+    zassert_equal(0U,
+                  bq769x2_emul_get_data_mem(bms_ic_emul, BQ769X2_PROT_CUV_THRESHOLD));
 }
 
 ZTEST(state_machine, test_startup_otf_readback_mismatch_is_fail_closed)

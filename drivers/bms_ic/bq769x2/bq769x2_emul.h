@@ -25,6 +25,9 @@ void bq769x2_emul_drop_next_data_mem_write(const struct emul *target, uint16_t a
 
 void bq769x2_emul_fail_next_data_mem_write(const struct emul *target, uint16_t address);
 
+void bq769x2_emul_fail_data_mem_writes(const struct emul *target, uint16_t address,
+                                       uint32_t count);
+
 #ifdef __cplusplus
 }
 #endif

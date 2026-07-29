@@ -132,11 +132,15 @@ void bms_init_config(struct bms_context *bms, enum bms_cell_type type, float cap
 void bms_state_machine(struct bms_context *bms);
 
 /**
- * Switch off MOSFETs and go into the shutdown state
+ * Request both MOSFETs off and enter the shutdown state.
  *
  * @param bms Pointer to BMS object.
+ *
+ * @returns 0 if both switch-off commands were delivered, otherwise the first negative errno.
+ *          SHUTDOWN stops the state machine even when command delivery fails; it is not a physical
+ *          FET readback confirmation.
  */
-void bms_shutdown(struct bms_context *bms);
+int bms_shutdown(struct bms_context *bms);
 
 /**
  * Update SOC based on most recent current measurement
@@ -232,6 +236,11 @@ int bms_validate_temperature_config(const struct bms_context *bms);
  * unchanged to the caller.
  */
 int bms_startup_configure(struct bms_context *bms);
+
+/**
+ * Activate the BMS IC and apply the fail-closed startup configuration sequence.
+ */
+int bms_startup(struct bms_context *bms);
 
 #ifdef __cplusplus
 }

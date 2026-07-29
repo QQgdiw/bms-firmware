@@ -936,13 +936,15 @@ static int bms_ic_bq769x2_set_switches(const struct device *dev, uint8_t switche
 {
     const struct bms_ic_bq769x2_config *config = dev->config;
     struct bms_ic_bq769x2_data *dev_data = dev->data;
+    uint8_t proposed_fet_enabled_mask = dev_data->fet_enabled_mask;
     uint8_t fet_control;
+    int ret;
 
     if (enabled) {
-        dev_data->fet_enabled_mask |= switches;
+        proposed_fet_enabled_mask |= switches;
     }
     else {
-        dev_data->fet_enabled_mask &= ~switches;
+        proposed_fet_enabled_mask &= ~switches;
     }
 
     /*
@@ -961,20 +963,26 @@ static int bms_ic_bq769x2_set_switches(const struct device *dev, uint8_t switche
      * pre-discharge, so we must not assert PDSG_OFF.
      */
     fet_control = 0;
-    if (!(dev_data->fet_enabled_mask & BMS_SWITCH_DIS)) {
+    if (!(proposed_fet_enabled_mask & BMS_SWITCH_DIS)) {
         fet_control |= BIT(0); /* DSG_OFF */
     }
-    if (!config->auto_pdsg && !(dev_data->fet_enabled_mask & BMS_SWITCH_PDSG)) {
+    if (!config->auto_pdsg && !(proposed_fet_enabled_mask & BMS_SWITCH_PDSG)) {
         fet_control |= BIT(1); /* PDSG_OFF */
     }
-    if (!(dev_data->fet_enabled_mask & BMS_SWITCH_CHG)) {
+    if (!(proposed_fet_enabled_mask & BMS_SWITCH_CHG)) {
         fet_control |= BIT(2); /* CHG_OFF */
     }
-    if (!(dev_data->fet_enabled_mask & BMS_SWITCH_PCHG)) {
+    if (!(proposed_fet_enabled_mask & BMS_SWITCH_PCHG)) {
         fet_control |= BIT(3); /* PCHG_OFF */
     }
 
-    return bq769x2_subcmd_write_u1(dev, BQ769X2_SUBCMD_FET_CONTROL, fet_control) == 0 ? 0 : -EIO;
+    ret = bq769x2_subcmd_write_u1(dev, BQ769X2_SUBCMD_FET_CONTROL, fet_control);
+    if (ret != 0) {
+        return -EIO;
+    }
+
+    dev_data->fet_enabled_mask = proposed_fet_enabled_mask;
+    return 0;
 }
 
 #endif /* CONFIG_BMS_IC_SWITCHES */

@@ -224,11 +224,20 @@ __weak void bms_state_machine(struct bms_context *bms)
     }
 }
 
-void bms_shutdown(struct bms_context *bms)
+int bms_shutdown(struct bms_context *bms)
 {
-    bms_ic_set_switches(bms->ic_dev, BMS_SWITCH_DIS, false);
-    bms_ic_set_switches(bms->ic_dev, BMS_SWITCH_CHG, false);
+    int ret;
+    int chg_ret;
+
+    if (bms == NULL) {
+        return -EINVAL;
+    }
+
+    ret = bms_ic_set_switches(bms->ic_dev, BMS_SWITCH_DIS, false);
+    chg_ret = bms_ic_set_switches(bms->ic_dev, BMS_SWITCH_CHG, false);
     bms->state = BMS_STATE_SHUTDOWN;
+
+    return ret < 0 ? ret : chg_ret;
 }
 
 bool bms_chg_error(uint32_t error_flags)
@@ -397,19 +406,55 @@ int bms_validate_temperature_config(const struct bms_context *bms)
 
 int bms_startup_configure(struct bms_context *bms)
 {
-    int ret = bms_validate_temperature_config(bms);
+    int ret;
+
+    if (bms == NULL) {
+        return -EINVAL;
+    }
+
+    /*
+     * Establish a known-off command baseline before any configuration write. Configuration does
+     * not enable FETs, so this baseline remains valid if a later redundant shutdown command fails.
+     */
+    ret = bms_shutdown(bms);
+    if (ret < 0) {
+        bms->latched_error_flags |= BMS_ERR_TEMP_CONFIG_FAILURE;
+        return ret;
+    }
+
+    ret = bms_validate_temperature_config(bms);
 
     if (ret == 0) {
         ret = bms_ic_configure(bms->ic_dev, &bms->ic_conf, BMS_IC_CONF_ALL);
     }
 
     if (ret < 0) {
-        bms_shutdown(bms);
+        (void)bms_shutdown(bms);
         bms->latched_error_flags |= BMS_ERR_TEMP_CONFIG_FAILURE;
         return ret;
     }
 
+    bms->state = BMS_STATE_OFF;
     return 0;
+}
+
+int bms_startup(struct bms_context *bms)
+{
+    int ret;
+    int shutdown_ret;
+
+    if (bms == NULL) {
+        return -EINVAL;
+    }
+
+    ret = bms_ic_set_mode(bms->ic_dev, BMS_IC_MODE_ACTIVE);
+    if (ret < 0) {
+        bms->latched_error_flags |= BMS_ERR_TEMP_CONFIG_FAILURE;
+        shutdown_ret = bms_shutdown(bms);
+        return shutdown_ret < 0 ? shutdown_ret : ret;
+    }
+
+    return bms_startup_configure(bms);
 }
 
 int bms_temp_config_migrate(struct bms_context *bms, uint16_t stored_version)
