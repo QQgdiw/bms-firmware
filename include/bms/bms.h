@@ -225,6 +225,14 @@ int bms_temp_config_migrate(struct bms_context *bms, uint16_t stored_version);
  */
 int bms_validate_temperature_config(const struct bms_context *bms);
 
+/**
+ * Validate and apply the complete BMS IC startup configuration.
+ *
+ * Any validation or hardware configuration failure shuts down both FETs and is returned
+ * unchanged to the caller.
+ */
+int bms_startup_configure(struct bms_context *bms);
+
 #ifdef __cplusplus
 }
 #endif

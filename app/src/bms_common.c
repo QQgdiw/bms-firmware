@@ -395,6 +395,23 @@ int bms_validate_temperature_config(const struct bms_context *bms)
     return 0;
 }
 
+int bms_startup_configure(struct bms_context *bms)
+{
+    int ret = bms_validate_temperature_config(bms);
+
+    if (ret == 0) {
+        ret = bms_ic_configure(bms->ic_dev, &bms->ic_conf, BMS_IC_CONF_ALL);
+    }
+
+    if (ret < 0) {
+        bms_shutdown(bms);
+        bms->latched_error_flags |= BMS_ERR_TEMP_CONFIG_FAILURE;
+        return ret;
+    }
+
+    return 0;
+}
+
 int bms_temp_config_migrate(struct bms_context *bms, uint16_t stored_version)
 {
     if (bms == NULL) {

@@ -32,6 +32,7 @@ struct bq769x0_emul_data
     uint8_t data_mem[BQ_DATA_MEM_SIZE];
     uint32_t cur_reg;
     uint16_t drop_write_address;
+    uint16_t fail_write_address;
 };
 
 struct bq769x0_emul_cfg
@@ -72,6 +73,13 @@ void bq769x2_emul_drop_next_data_mem_write(const struct emul *target, uint16_t a
     struct bq769x0_emul_data *em_data = target->data;
 
     em_data->drop_write_address = address;
+}
+
+void bq769x2_emul_fail_next_data_mem_write(const struct emul *target, uint16_t address)
+{
+    struct bq769x0_emul_data *em_data = target->data;
+
+    em_data->fail_write_address = address;
 }
 
 /*
@@ -119,7 +127,11 @@ static int bq769x0_emul_write_bytes(const struct emul *em, const uint8_t reg_add
             return -EINVAL;
         }
 
-        if (data_addr == em_data->drop_write_address) {
+        if (data_addr == em_data->fail_write_address) {
+            em_data->fail_write_address = UINT16_MAX;
+            return -EIO;
+        }
+        else if (data_addr == em_data->drop_write_address) {
             em_data->drop_write_address = UINT16_MAX;
         }
         else {
@@ -192,11 +204,11 @@ static int bq769x0_emul_transfer(const struct emul *em, struct i2c_msg *msgs, in
 
     if (msgs[0].flags & I2C_MSG_STOP) {
         /* simple write operation */
-        bq769x0_emul_write_bytes(em, reg_addr, msgs[0].buf + 1, msgs[0].len - 1);
+        return bq769x0_emul_write_bytes(em, reg_addr, msgs[0].buf + 1, msgs[0].len - 1);
     }
     else if (num_msgs > 1) {
         /* write-read operation with reg_addr in the first msg */
-        bq769x0_emul_read_bytes(em, reg_addr, msgs[1].buf, msgs[1].len);
+        return bq769x0_emul_read_bytes(em, reg_addr, msgs[1].buf, msgs[1].len);
     }
     else {
         LOG_ERR("Unexpected I2C msg. flags: 0x%x, num_msgs: %d", msgs[0].flags, num_msgs);
@@ -215,6 +227,7 @@ static int bq769x2_emul_init(const struct emul *target, const struct device *par
     struct bq769x0_emul_data *em_data = target->data;
 
     em_data->drop_write_address = UINT16_MAX;
+    em_data->fail_write_address = UINT16_MAX;
 
     return 0;
 }

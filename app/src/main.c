@@ -42,9 +42,10 @@ int main(void)
         LOG_ERR("Failed to activate BMS IC: %d", err);
     }
 
-    err = bms_ic_configure(bms.ic_dev, &bms.ic_conf, BMS_IC_CONF_ALL);
+    err = bms_startup_configure(&bms);
     if (err < 0) {
         LOG_ERR("Failed to configure BMS IC: %d", err);
+        return err;
     }
 
     err = bms_ic_read_data(bms.ic_dev, BMS_IC_DATA_CELL_VOLTAGES);

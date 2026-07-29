@@ -7,6 +7,10 @@
 #include <zephyr/ztest.h>
 
 #include <bms/bms.h>
+#include <zephyr/drivers/emul.h>
+
+#include "bq769x2_emul.h"
+#include "bq769x2_registers.h"
 
 #include <errno.h>
 #include <math.h>
@@ -16,6 +20,8 @@
 struct bms_context bms = {
     .ic_dev = DEVICE_DT_GET(DT_ALIAS(bms_ic)),
 };
+
+static const struct emul *bms_ic_emul = EMUL_DT_GET(DT_ALIAS(bms_ic));
 
 void init_conf()
 {
@@ -30,6 +36,9 @@ void init_conf()
     bms.ic_conf.chg_ut_limit = 0;
     bms.ic_conf.chg_ot_limit = 45;
     bms.ic_conf.temp_limit_hyst = 2;
+    bms.ic_conf.fet_ot_limit = 100.0F;
+    bms.ic_conf.fet_ot_recovery = 80.0F;
+    bms.ic_conf.fet_ot_delay_s = 2U;
 
     bms.ic_conf.bal_cell_voltage_min = 3.2;
     bms.ic_conf.bal_idle_delay = 5 * 60;
@@ -67,6 +76,72 @@ void init_conf()
     bms.thermal_recovery_ms = 0U;
     bms.temperatures_fresh = false;
     bms_temp_monitor_init(&bms.temp_monitor);
+}
+
+static void prepare_enabled_fets_for_startup_failure(void)
+{
+    init_conf();
+    zassert_ok(bms_ic_set_switches(bms.ic_dev, BMS_SWITCH_CHG | BMS_SWITCH_DIS, true));
+}
+
+static void assert_startup_failure_is_fail_closed(int expected_ret)
+{
+    int ret = bms_startup_configure(&bms);
+
+    zassert_equal(expected_ret, ret);
+    zassert_equal(BMS_STATE_SHUTDOWN, bms.state);
+    zassert_true(bms.latched_error_flags & BMS_ERR_TEMP_CONFIG_FAILURE);
+    zassert_false(bms_chg_allowed(&bms));
+    zassert_false(bms_dis_allowed(&bms));
+    zassert_true(bq769x2_emul_get_data_mem(bms_ic_emul, BQ769X2_SUBCMD_FET_CONTROL)
+                 & BIT(0));
+    zassert_true(bq769x2_emul_get_data_mem(bms_ic_emul, BQ769X2_SUBCMD_FET_CONTROL)
+                 & BIT(2));
+
+    bms_state_machine(&bms);
+
+    zassert_equal(BMS_STATE_SHUTDOWN, bms.state);
+    zassert_false(bms_chg_allowed(&bms));
+    zassert_false(bms_dis_allowed(&bms));
+    zassert_true(bq769x2_emul_get_data_mem(bms_ic_emul, BQ769X2_SUBCMD_FET_CONTROL)
+                 & BIT(0));
+    zassert_true(bq769x2_emul_get_data_mem(bms_ic_emul, BQ769X2_SUBCMD_FET_CONTROL)
+                 & BIT(2));
+}
+
+ZTEST(state_machine, test_startup_config_success_returns_without_shutdown)
+{
+    init_conf();
+
+    zassert_ok(bms_startup_configure(&bms));
+    zassert_not_equal(BMS_STATE_SHUTDOWN, bms.state);
+    zassert_false(bms.latched_error_flags & BMS_ERR_TEMP_CONFIG_FAILURE);
+}
+
+ZTEST(state_machine, test_startup_otf_write_failure_is_fail_closed)
+{
+    prepare_enabled_fets_for_startup_failure();
+    bq769x2_emul_fail_next_data_mem_write(bms_ic_emul, BQ769X2_PROT_OTF_THRESHOLD);
+
+    assert_startup_failure_is_fail_closed(-EIO);
+}
+
+ZTEST(state_machine, test_startup_otf_readback_mismatch_is_fail_closed)
+{
+    prepare_enabled_fets_for_startup_failure();
+    bq769x2_emul_set_data_mem(bms_ic_emul, BQ769X2_PROT_OTF_THRESHOLD, 0U);
+    bq769x2_emul_drop_next_data_mem_write(bms_ic_emul, BQ769X2_PROT_OTF_THRESHOLD);
+
+    assert_startup_failure_is_fail_closed(-EIO);
+}
+
+ZTEST(state_machine, test_startup_other_config_failure_is_fail_closed)
+{
+    prepare_enabled_fets_for_startup_failure();
+    bms.ic_conf.pchg_start_voltage = 3.2F;
+    bms.ic_conf.pchg_stop_voltage = 3.1F;
+
+    assert_startup_failure_is_fail_closed(-EINVAL);
 }
 
 static void assert_battery_preset_preserves_thermal_shutdown(enum bms_cell_type type)
