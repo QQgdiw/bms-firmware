@@ -494,6 +494,26 @@ int bms_validate_temperature_config(const struct bms_context *bms)
         return ret;
     }
 
+    if (!isfinite(bms->ic_conf.dis_ot_limit)
+        || !isfinite(bms->ic_conf.dis_ut_limit)
+        || !isfinite(bms->ic_conf.chg_ot_limit)
+        || !isfinite(bms->ic_conf.chg_ut_limit)
+        || !isfinite(bms->ic_conf.temp_limit_hyst)
+        || bms->ic_conf.dis_ot_limit < 0.0F
+        || bms->ic_conf.dis_ot_limit > 120.0F
+        || bms->ic_conf.chg_ot_limit < 0.0F
+        || bms->ic_conf.chg_ot_limit > 120.0F
+        || bms->ic_conf.dis_ut_limit < -40.0F
+        || bms->ic_conf.dis_ut_limit > 100.0F
+        || bms->ic_conf.chg_ut_limit < -40.0F
+        || bms->ic_conf.chg_ut_limit > 100.0F
+        || bms->ic_conf.temp_limit_hyst < 1.0F
+        || bms->ic_conf.temp_limit_hyst > 20.0F
+        || bms->ic_conf.dis_ot_limit < bms->ic_conf.dis_ut_limit + 20.0F
+        || bms->ic_conf.chg_ot_limit < bms->ic_conf.chg_ut_limit + 20.0F) {
+        return -EINVAL;
+    }
+
     if (!isfinite(bms->ic_conf.fet_ot_limit) || !isfinite(bms->ic_conf.fet_ot_recovery) ||
         truncf(bms->ic_conf.fet_ot_limit) != bms->ic_conf.fet_ot_limit ||
         truncf(bms->ic_conf.fet_ot_recovery) != bms->ic_conf.fet_ot_recovery ||

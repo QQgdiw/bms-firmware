@@ -21,6 +21,10 @@ extern struct thingset_data_object obj_0xC0;
 extern struct thingset_data_object obj_0xC1;
 extern struct thingset_data_object obj_0xC3;
 extern struct thingset_data_object obj_0x60;
+extern struct thingset_data_object obj_0x59;
+extern struct thingset_data_object obj_0x5A;
+extern struct thingset_data_object obj_0x5B;
+extern struct thingset_data_object obj_0x5C;
 
 static struct bms_ic_conf configure_inputs[2];
 static uint32_t configure_flags[2];
@@ -229,6 +233,106 @@ ZTEST(data_objects, test_parser_rejects_fractional_otf_in_mixed_map_regardless_o
         zassert_equal(0U, configure_call_count);
         zassert_equal(0U, storage_save_count);
         zassert_mem_equal(&ic_before, &ic_effective, sizeof(ic_before));
+    }
+}
+
+ZTEST(data_objects, test_parser_rejects_invalid_legacy_temperature_tuple_without_side_effects)
+{
+    static const char *const requests[] = {
+        "=Conf {\"sDisMaxTemp_degC\":nan}",
+        "=Conf {\"sDisMinTemp_degC\":inf}",
+        "=Conf {\"sChgMaxTemp_degC\":-inf}",
+        "=Conf {\"sDisMaxTemp_degC\":121.0}",
+        "=Conf {\"sDisMinTemp_degC\":-41.0}",
+        "=Conf {\"sChgMaxTemp_degC\":-0.1}",
+        "=Conf {\"sChgMinTemp_degC\":101.0}",
+        "=Conf {\"sTempLimitHysteresis_degC\":0.0}",
+        "=Conf {\"sTempLimitHysteresis_degC\":21.0}",
+        "=Conf {\"sDisMaxTemp_degC\":19.0,\"sDisMinTemp_degC\":0.0}",
+        "=Conf {\"sChgMaxTemp_degC\":19.0,\"sChgMinTemp_degC\":0.0}",
+    };
+
+    for (size_t i = 0U; i < ARRAY_SIZE(requests); i++) {
+        struct bms_temp_monitor monitor_before;
+        struct bms_ic_conf ic_before;
+        char response[32];
+
+        prepare_transaction_test();
+        monitor_before = bms.temp_monitor;
+        ic_before = ic_effective;
+
+        process_conf_map(requests[i], response, sizeof(response));
+
+        zassert_not_equal(0, strcmp(":84", response), "case %u accepted", i);
+        zassert_mem_equal(&monitor_before, &bms.temp_monitor, sizeof(monitor_before));
+        zassert_mem_equal(&ic_before, &bms.ic_conf, sizeof(ic_before));
+        zassert_mem_equal(&ic_before, &ic_effective, sizeof(ic_before));
+        zassert_equal(0U, configure_call_count, "case %u wrote IC", i);
+        zassert_equal(0U, storage_save_count, "case %u queued NVM", i);
+    }
+}
+
+ZTEST(data_objects, test_migration_rejects_corrupt_legacy_temperature_without_commit)
+{
+    static const struct {
+        uint8_t object_index;
+        float value;
+    } cases[] = {
+        {0U, NAN},
+        {1U, INFINITY},
+        {2U, -INFINITY},
+        {3U, 101.0F},
+        {4U, 0.0F},
+    };
+
+    for (size_t i = 0U; i < ARRAY_SIZE(cases); i++) {
+        struct bms_ic_conf before;
+        float *fields[] = {
+            obj_0x58.data.f32,
+            obj_0x59.data.f32,
+            obj_0x5A.data.f32,
+            obj_0x5B.data.f32,
+            obj_0x5C.data.f32,
+        };
+
+        prepare_transaction_test();
+        before = bms.ic_conf;
+        *obj_0xC0.data.u16 = 0U;
+        *fields[cases[i].object_index] = cases[i].value;
+
+        zassert_equal(-EINVAL, data_objects_migrate_temperature_config(),
+                      "case %u migrated corrupt data", i);
+        zassert_mem_equal(&before, &bms.ic_conf, sizeof(before));
+        zassert_mem_equal(&before, &ic_effective, sizeof(before));
+        zassert_equal(0U, configure_call_count, "case %u wrote IC", i);
+        zassert_equal(0U, storage_save_count, "case %u queued NVM", i);
+    }
+}
+
+ZTEST(data_objects, test_migration_rejects_invalid_legacy_temperature_relationships)
+{
+    static const bool discharge_case[] = {true, false};
+
+    for (size_t i = 0U; i < ARRAY_SIZE(discharge_case); i++) {
+        struct bms_ic_conf before;
+
+        prepare_transaction_test();
+        before = bms.ic_conf;
+        *obj_0xC0.data.u16 = 0U;
+        if (discharge_case[i]) {
+            *obj_0x58.data.f32 = 19.0F;
+            *obj_0x59.data.f32 = 0.0F;
+        }
+        else {
+            *obj_0x5A.data.f32 = 19.0F;
+            *obj_0x5B.data.f32 = 0.0F;
+        }
+
+        zassert_equal(-EINVAL, data_objects_migrate_temperature_config());
+        zassert_mem_equal(&before, &bms.ic_conf, sizeof(before));
+        zassert_mem_equal(&before, &ic_effective, sizeof(before));
+        zassert_equal(0U, configure_call_count);
+        zassert_equal(0U, storage_save_count);
     }
 }
 

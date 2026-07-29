@@ -590,6 +590,10 @@ int data_objects_update_meas(enum thingset_callback_reason reason,
 
 int data_objects_migrate_temperature_config(void)
 {
+    struct bms_temp_monitor monitor_before = bms.temp_monitor;
+    struct bms_ic_conf ic_config_before = bms.ic_conf;
+    struct temperature_config_snapshot staged_before = staged_temp_config;
+    uint16_t schema_version_before = temp_config_schema_version;
     bool save_migrated_config = temp_config_schema_version != BMS_TEMP_CONFIG_VERSION;
     int ret;
 
@@ -597,7 +601,7 @@ int data_objects_migrate_temperature_config(void)
         restore_temperature_config(&staged_temp_config);
         ret = bms_validate_temperature_config(&bms);
         if (ret != 0) {
-            save_migrated_config = true;
+            goto rollback;
         }
     }
 
@@ -605,7 +609,7 @@ int data_objects_migrate_temperature_config(void)
         copy_legacy_ic_temperature_config(&bms.ic_conf, &staged_temp_config.ic_config);
         ret = bms_temp_config_migrate(&bms, 0U);
         if (ret != 0) {
-            return ret;
+            goto rollback;
         }
         capture_temperature_config(&staged_temp_config);
     }
@@ -621,6 +625,13 @@ int data_objects_migrate_temperature_config(void)
     }
 
     return 0;
+
+rollback:
+    bms.temp_monitor = monitor_before;
+    bms.ic_conf = ic_config_before;
+    staged_temp_config = staged_before;
+    temp_config_schema_version = schema_version_before;
+    return ret;
 }
 
 static int data_objects_init_temperature_staging(void)

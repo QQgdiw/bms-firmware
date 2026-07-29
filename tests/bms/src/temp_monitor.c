@@ -411,6 +411,74 @@ ZTEST(temp_monitor, test_temperature_config_rejects_invalid_values)
     zassert_equal(-EINVAL, bms_validate_temperature_config(&local));
 }
 
+ZTEST(temp_monitor, test_legacy_temperature_config_rejects_nonfinite_values)
+{
+    static const float values[] = {NAN, INFINITY, -INFINITY};
+
+    for (size_t field = 0U; field < 5U; field++) {
+        for (size_t value = 0U; value < ARRAY_SIZE(values); value++) {
+            struct bms_context local = {0};
+
+            bms_init_runtime(&local);
+            bms_init_config(&local, CELL_TYPE_NMC, 10.0F);
+            switch (field) {
+                case 0:
+                    local.ic_conf.dis_ot_limit = values[value];
+                    break;
+                case 1:
+                    local.ic_conf.dis_ut_limit = values[value];
+                    break;
+                case 2:
+                    local.ic_conf.chg_ot_limit = values[value];
+                    break;
+                case 3:
+                    local.ic_conf.chg_ut_limit = values[value];
+                    break;
+                default:
+                    local.ic_conf.temp_limit_hyst = values[value];
+                    break;
+            }
+
+            zassert_equal(-EINVAL, bms_validate_temperature_config(&local),
+                          "field %u nonfinite case %u accepted", field, value);
+        }
+    }
+}
+
+ZTEST(temp_monitor, test_legacy_temperature_config_rejects_bounds_and_relationships)
+{
+    struct bms_context local = {0};
+
+    bms_init_runtime(&local);
+    bms_init_config(&local, CELL_TYPE_NMC, 10.0F);
+
+    local.ic_conf.dis_ot_limit = 120.1F;
+    zassert_equal(-EINVAL, bms_validate_temperature_config(&local));
+    local.ic_conf.dis_ot_limit = 45.0F;
+    local.ic_conf.dis_ut_limit = -40.1F;
+    zassert_equal(-EINVAL, bms_validate_temperature_config(&local));
+    local.ic_conf.dis_ut_limit = -20.0F;
+    local.ic_conf.chg_ot_limit = -0.1F;
+    zassert_equal(-EINVAL, bms_validate_temperature_config(&local));
+    local.ic_conf.chg_ot_limit = 45.0F;
+    local.ic_conf.chg_ut_limit = 100.1F;
+    zassert_equal(-EINVAL, bms_validate_temperature_config(&local));
+    local.ic_conf.chg_ut_limit = 0.0F;
+    local.ic_conf.temp_limit_hyst = 0.9F;
+    zassert_equal(-EINVAL, bms_validate_temperature_config(&local));
+    local.ic_conf.temp_limit_hyst = 20.1F;
+    zassert_equal(-EINVAL, bms_validate_temperature_config(&local));
+
+    local.ic_conf.temp_limit_hyst = 2.0F;
+    local.ic_conf.dis_ot_limit = 19.0F;
+    local.ic_conf.dis_ut_limit = 0.0F;
+    zassert_equal(-EINVAL, bms_validate_temperature_config(&local));
+    local.ic_conf.dis_ot_limit = 45.0F;
+    local.ic_conf.chg_ot_limit = 19.0F;
+    local.ic_conf.chg_ut_limit = 0.0F;
+    zassert_equal(-EINVAL, bms_validate_temperature_config(&local));
+}
+
 ZTEST(temp_monitor, test_temperature_telemetry_reports_masks_aggregates_and_effective_errors)
 {
     struct bms_context local = {0};
