@@ -1,0 +1,40 @@
+/*
+ * Copyright (c) The Libre Solar Project Contributors
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#include <dt-bindings/bms_ic/bq769x2.h>
+
+/ {
+	pcb {
+		compatible = "bms";
+		type = "Native Simulator legacy BMS";
+		version-str = "legacy";
+		version-num = <1>;
+	};
+
+	aliases {
+		bms-ic = &bq769x2;
+	};
+};
+
+&i2c0 {
+	status = "okay";
+
+	bq769x2: bq76952@8 {
+		compatible = "ti,bq769x2-i2c";
+		reg = <0x08>;
+		alert-gpios = <&gpio0 2 GPIO_ACTIVE_HIGH>;
+		used-cell-channels = <0xFFFF>;
+		ts1-pin-config = <0x07>;
+		ts3-pin-config = <0x07>;
+		dchg-pin-config = <0x0F>;
+		cell-temp-pins = <BQ769X2_PIN_TS1 BQ769X2_PIN_TS3>;
+		fet-temp-pin = <BQ769X2_PIN_DCHG>;
+		board-max-current = <100>;
+		shunt-resistor-uohm = <300>;
+		auto-pdsg;
+		status = "okay";
+	};
+};

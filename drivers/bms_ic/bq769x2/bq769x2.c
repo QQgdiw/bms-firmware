@@ -248,6 +248,7 @@ static bool bq769x2_legacy_temp_config_valid(const struct bms_ic_conf *conf)
 
 static int bq769x2_configure_temp_limits(const struct device *dev, struct bms_ic_conf *ic_conf)
 {
+    const struct bms_ic_bq769x2_config *config = dev->config;
     int err = 0;
     uint8_t hyst = CLAMP(ic_conf->temp_limit_hyst, 1, 20);
 
@@ -280,9 +281,13 @@ static int bq769x2_configure_temp_limits(const struct device *dev, struct bms_ic
     err |= bq769x2_datamem_write_i1(dev, BQ769X2_PROT_UTC_RECOVERY, utc_recovery);
     err |= bq769x2_datamem_write_i1(dev, BQ769X2_PROT_UTD_THRESHOLD, utd_threshold);
     err |= bq769x2_datamem_write_i1(dev, BQ769X2_PROT_UTD_RECOVERY, utd_recovery);
-    err |= bq769x2_datamem_write_i1(dev, BQ769X2_PROT_OTF_THRESHOLD, otf_threshold);
-    err |= bq769x2_datamem_write_u1(dev, BQ769X2_PROT_OTF_DELAY, otf_delay);
-    err |= bq769x2_datamem_write_i1(dev, BQ769X2_PROT_OTF_RECOVERY, otf_recovery);
+    if (config->fet_overtemperature_protection) {
+        err |= bq769x2_datamem_write_i1(dev, BQ769X2_PROT_OTF_THRESHOLD,
+                                        otf_threshold);
+        err |= bq769x2_datamem_write_u1(dev, BQ769X2_PROT_OTF_DELAY, otf_delay);
+        err |= bq769x2_datamem_write_i1(dev, BQ769X2_PROT_OTF_RECOVERY,
+                                        otf_recovery);
+    }
 
     ic_conf->chg_ot_limit = otc_threshold;
     ic_conf->dis_ot_limit = otd_threshold;
@@ -298,26 +303,33 @@ static int bq769x2_configure_temp_limits(const struct device *dev, struct bms_ic
         prot_enabled_b.OTD = 1;
         prot_enabled_b.UTC = 1;
         prot_enabled_b.UTD = 1;
-        prot_enabled_b.OTF = 1;
+        if (config->fet_overtemperature_protection) {
+            prot_enabled_b.OTF = 1;
+        }
         err |= bq769x2_datamem_write_u1(dev, BQ769X2_SET_PROT_ENABLED_B, prot_enabled_b.byte);
     }
 
-    int8_t otf_threshold_readback = 0;
-    int8_t otf_recovery_readback = 0;
-    uint8_t otf_delay_readback = 0;
-    uint8_t prot_enabled_b_readback = 0;
+    if (config->fet_overtemperature_protection) {
+        int8_t otf_threshold_readback = 0;
+        int8_t otf_recovery_readback = 0;
+        uint8_t otf_delay_readback = 0;
+        uint8_t prot_enabled_b_readback = 0;
 
-    err |= bq769x2_datamem_read_i1(dev, BQ769X2_PROT_OTF_THRESHOLD,
-                                   &otf_threshold_readback);
-    err |= bq769x2_datamem_read_u1(dev, BQ769X2_PROT_OTF_DELAY, &otf_delay_readback);
-    err |= bq769x2_datamem_read_i1(dev, BQ769X2_PROT_OTF_RECOVERY, &otf_recovery_readback);
-    err |= bq769x2_datamem_read_u1(dev, BQ769X2_SET_PROT_ENABLED_B,
-                                   &prot_enabled_b_readback);
+        err |= bq769x2_datamem_read_i1(dev, BQ769X2_PROT_OTF_THRESHOLD,
+                                       &otf_threshold_readback);
+        err |= bq769x2_datamem_read_u1(dev, BQ769X2_PROT_OTF_DELAY,
+                                       &otf_delay_readback);
+        err |= bq769x2_datamem_read_i1(dev, BQ769X2_PROT_OTF_RECOVERY,
+                                       &otf_recovery_readback);
+        err |= bq769x2_datamem_read_u1(dev, BQ769X2_SET_PROT_ENABLED_B,
+                                       &prot_enabled_b_readback);
 
-    if (otf_threshold_readback != otf_threshold || otf_delay_readback != otf_delay
-        || otf_recovery_readback != otf_recovery
-        || prot_enabled_b_readback != prot_enabled_b.byte) {
-        err = -EIO;
+        if (otf_threshold_readback != otf_threshold
+            || otf_delay_readback != otf_delay
+            || otf_recovery_readback != otf_recovery
+            || prot_enabled_b_readback != prot_enabled_b.byte) {
+            err = -EIO;
+        }
     }
 
     return err == 0 ? 0 : -EIO;
@@ -650,10 +662,11 @@ static int bq769x2_init_config(const struct device *dev)
 static int bms_ic_bq769x2_configure(const struct device *dev, struct bms_ic_conf *ic_conf,
                                     uint32_t flags)
 {
+    const struct bms_ic_bq769x2_config *config = dev->config;
     uint32_t actual_flags = 0;
     int err = 0;
 
-    if (flags & BMS_IC_CONF_VOLTAGE_REGS) {
+    if ((flags & BMS_IC_CONF_VOLTAGE_REGS) && config->parallel_fets) {
         if (!isfinite(ic_conf->pchg_start_voltage) ||
             !isfinite(ic_conf->pchg_stop_voltage) ||
             ic_conf->pchg_start_voltage < 0.0F ||
@@ -666,7 +679,8 @@ static int bms_ic_bq769x2_configure(const struct device *dev, struct bms_ic_conf
 
     if (flags & BMS_IC_CONF_TEMP_LIMITS
         && (!bq769x2_legacy_temp_config_valid(ic_conf)
-            || !bq769x2_fet_ot_config_valid(ic_conf))) {
+            || (config->fet_overtemperature_protection
+                && !bq769x2_fet_ot_config_valid(ic_conf)))) {
         return -EINVAL;
     }
 
@@ -704,10 +718,14 @@ static int bms_ic_bq769x2_configure(const struct device *dev, struct bms_ic_conf
 
     if (flags & BMS_IC_CONF_VOLTAGE_REGS) {
         err |= bq769x2_configure_voltage_regs(dev, ic_conf);
-        err |= bq769x2_datamem_write_i2(dev, BQ769X2_SET_FET_PCHG_START_V,
-                                        (int16_t)lroundf(ic_conf->pchg_start_voltage * 1000.0F));
-        err |= bq769x2_datamem_write_i2(dev, BQ769X2_SET_FET_PCHG_STOP_V,
-                                        (int16_t)lroundf(ic_conf->pchg_stop_voltage * 1000.0F));
+        if (config->parallel_fets) {
+            err |= bq769x2_datamem_write_i2(
+                dev, BQ769X2_SET_FET_PCHG_START_V,
+                (int16_t)lroundf(ic_conf->pchg_start_voltage * 1000.0F));
+            err |= bq769x2_datamem_write_i2(
+                dev, BQ769X2_SET_FET_PCHG_STOP_V,
+                (int16_t)lroundf(ic_conf->pchg_stop_voltage * 1000.0F));
+        }
         actual_flags |= BMS_IC_CONF_VOLTAGE_REGS;
     }
 
@@ -1147,6 +1165,8 @@ static const struct bms_ic_driver_api bq769x2_driver_api = {
         .crc_enabled = DT_INST_PROP(index, crc_enabled),                                   \
         .auto_pdsg = DT_INST_PROP(index, auto_pdsg),                                       \
         .parallel_fets = DT_INST_PROP_OR(index, parallel_fets, false),                     \
+        .fet_overtemperature_protection =                                                  \
+            DT_INST_PROP_OR(index, fet_overtemperature_protection, false),                 \
         .pdsg_timeout_ms = DT_INST_PROP(index, pdsg_timeout_ms),                           \
         .pdsg_stop_delta_mv = DT_INST_PROP(index, pdsg_stop_delta_mv),                     \
         .reg0_config = DT_INST_PROP(index, reg0_config),                                   \

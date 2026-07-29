@@ -44,6 +44,7 @@
 			  BQ769X2_PIN_CFETOFF BQ769X2_PIN_DDSG>;
 
 	/* Fixed onboard MOSFET and shunt NTCs share BQ OTF protection. */
+	fet-overtemperature-protection;
 	dchg-pin-config = <0x0F>;
 	dfetoff-pin-config = <0x0F>;
 	shunt-temp-pin = <BQ769X2_PIN_DFETOFF>;

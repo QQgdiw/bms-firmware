@@ -61,6 +61,7 @@ struct bms_ic_bq769x2_config
     bool crc_enabled;
     bool auto_pdsg;
     bool parallel_fets;
+    bool fet_overtemperature_protection;
     uint16_t pdsg_timeout_ms;
     uint16_t pdsg_stop_delta_mv;
     uint8_t reg0_config;

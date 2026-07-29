@@ -579,6 +579,8 @@ int data_objects_update_meas(enum thingset_callback_reason reason,
                              const struct thingset_data_object *obj)
 {
     if (reason == THINGSET_CALLBACK_PRE_READ) {
+        cell_temps_arr.num_elements =
+            MIN(bms.ic_data.used_thermistors, cell_temps_arr.max_elements);
         effective_error_flags = bms_effective_error_flags(&bms);
         thermal_shutdown_latched =
             (bms.latched_error_flags &

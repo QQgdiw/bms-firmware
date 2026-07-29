@@ -424,4 +424,24 @@ ZTEST(data_objects, test_parser_mixed_map_rollback_failure_latches_fail_closed)
     zassert_equal(0U, storage_save_count);
 }
 
+ZTEST(data_objects, test_cell_temperature_protocol_uses_runtime_thermistor_count)
+{
+    char response[96];
+
+    prepare_transaction_test();
+    bms.ic_data.used_thermistors = 2U;
+    bms.ic_data.cell_temps[0] = 11.0F;
+    bms.ic_data.cell_temps[1] = 22.0F;
+    bms.ic_data.cell_temps[2] = 33.0F;
+    bms.ic_data.cell_temps[3] = 44.0F;
+    bms.ic_data.cell_temps[4] = 55.0F;
+
+    process_conf_map("?Meas [\"rCellTemps_degC\"]", response, sizeof(response));
+    zassert_equal(0, strcmp(":85 [[11.0,22.0]]", response));
+
+    bms.ic_data.used_thermistors = 5U;
+    process_conf_map("?Meas [\"rCellTemps_degC\"]", response, sizeof(response));
+    zassert_equal(0, strcmp(":85 [[11.0,22.0,33.0,44.0,55.0]]", response));
+}
+
 ZTEST_SUITE(data_objects, NULL, NULL, NULL, NULL, NULL);

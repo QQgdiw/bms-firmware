@@ -118,6 +118,13 @@ properties:
 
       See include/zephyr/dt-bindings/bms_ic/bq769x2.h for allowed values.
 
+  fet-overtemperature-protection:
+    type: boolean
+    description: |
+      Enable BQ76952 OTF threshold, recovery, delay, and protection-bit
+      programming. Boards must declare this capability explicitly when their
+      configured FET temperature inputs are intended to drive hardware OTF.
+
   auto-pdsg:
     type: boolean
     description: |

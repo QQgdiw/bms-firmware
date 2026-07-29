@@ -64,6 +64,7 @@
 		board-max-current = <200>;
 		shunt-resistor-uohm = <1500>;
 		parallel-fets;
+		fet-overtemperature-protection;
 		auto-pdsg;
 		status = "okay";
 	};
