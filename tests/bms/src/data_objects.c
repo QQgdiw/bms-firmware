@@ -11,6 +11,7 @@
 #include <zephyr/ztest.h>
 
 #include <bms/bms.h>
+#include <thingset/sdk.h>
 
 #include "../../../app/src/data_objects.h"
 
@@ -19,8 +20,10 @@ extern struct thingset_data_object obj_0x58;
 extern struct thingset_data_object obj_0xC0;
 extern struct thingset_data_object obj_0xC1;
 extern struct thingset_data_object obj_0xC3;
+extern struct thingset_data_object obj_0x60;
 
 static struct bms_ic_conf configure_inputs[2];
+static uint32_t configure_flags[2];
 static int configure_results[2];
 static unsigned int configure_call_count;
 static unsigned int storage_save_count;
@@ -32,19 +35,17 @@ int data_objects_bms_ic_configure(const struct device *dev, struct bms_ic_conf *
     unsigned int call = configure_call_count++;
     int ret = configure_results[call];
 
-    zassert_equal(BMS_IC_CONF_TEMP_LIMITS, flags);
+    configure_flags[call] = flags;
     configure_inputs[call] = *conf;
 
     if (ret < 0) {
         if (call == 0U) {
-            ic_effective.fet_ot_limit = conf->fet_ot_limit;
+            ic_effective = *conf;
         }
         return ret;
     }
 
-    ic_effective.fet_ot_limit = conf->fet_ot_limit;
-    ic_effective.fet_ot_recovery = conf->fet_ot_recovery;
-    ic_effective.fet_ot_delay_s = conf->fet_ot_delay_s;
+    ic_effective = *conf;
     return ret;
 }
 
@@ -68,12 +69,25 @@ static void prepare_transaction_test(void)
     bms.temp_monitor.samples[0][1] = 32.0F;
 
     memset(configure_inputs, 0, sizeof(configure_inputs));
+    memset(configure_flags, 0, sizeof(configure_flags));
     configure_results[0] = BMS_IC_CONF_TEMP_LIMITS;
     configure_results[1] = BMS_IC_CONF_TEMP_LIMITS;
     configure_call_count = 0U;
     storage_save_count = 0U;
     ic_effective = bms.ic_conf;
     zassert_equal(0, data_objects_capture_temperature_config());
+    zassert_equal(0, data_objects_update_conf(THINGSET_CALLBACK_PRE_WRITE, NULL));
+}
+
+static int process_conf_map(const char *request, char *response, size_t response_size)
+{
+    int response_length = thingset_process_message(&ts, (const uint8_t *)request,
+                                                   strlen(request), (uint8_t *)response,
+                                                   response_size - 1U);
+
+    zassert_true(response_length > 0);
+    response[response_length] = '\0';
+    return response_length;
 }
 
 ZTEST(data_objects, test_invalid_write_preserves_live_monitor_runtime)
@@ -182,6 +196,118 @@ ZTEST(data_objects, test_legacy_nvm_staging_preserves_existing_temperature_setti
     zassert_within(12.0F, bms.nominal_capacity_Ah, 0.001F);
     zassert_equal(BMS_TEMP_CONFIG_VERSION, *obj_0xC0.data.u16);
     zassert_equal(1U, storage_save_count);
+}
+
+ZTEST(data_objects, test_parser_rejects_fractional_otf_in_mixed_map_regardless_of_order)
+{
+    static const char *const requests[] = {
+        "=Conf {\"sFetOTLimit_degC\":100.9,\"sCellOvervoltage_V\":4.1}",
+        "=Conf {\"sCellOvervoltage_V\":4.1,\"sFetOTLimit_degC\":100.9}",
+    };
+
+    for (size_t i = 0U; i < ARRAY_SIZE(requests); i++) {
+        struct bms_temp_monitor monitor_before;
+        struct bms_ic_conf ic_before;
+        char response[32];
+
+        prepare_transaction_test();
+        monitor_before = bms.temp_monitor;
+        ic_before = ic_effective;
+
+        process_conf_map(requests[i], response, sizeof(response));
+
+        zassert_not_equal(0, strcmp(":84", response));
+        zassert_mem_equal(&monitor_before, &bms.temp_monitor, sizeof(monitor_before));
+        zassert_within(4.25F, bms.ic_conf.cell_ov_limit, 0.001F);
+        zassert_within(100.0F, bms.ic_conf.fet_ot_limit, 0.001F);
+        zassert_within(100.0F, *obj_0xC3.data.f32, 0.001F);
+        zassert_equal(0U, configure_call_count);
+        zassert_equal(0U, storage_save_count);
+        zassert_mem_equal(&ic_before, &ic_effective, sizeof(ic_before));
+    }
+}
+
+ZTEST(data_objects, test_parser_commits_legal_mixed_map_regardless_of_order)
+{
+    static const char *const requests[] = {
+        "=Conf {\"sFetOTLimit_degC\":110.0,\"sCellOvervoltage_V\":4.1}",
+        "=Conf {\"sCellOvervoltage_V\":4.1,\"sFetOTLimit_degC\":110.0}",
+    };
+
+    for (size_t i = 0U; i < ARRAY_SIZE(requests); i++) {
+        char response[32];
+
+        prepare_transaction_test();
+        configure_results[0] = BMS_IC_CONF_ALL;
+
+        process_conf_map(requests[i], response, sizeof(response));
+
+        zassert_equal(0, strcmp(":84", response));
+        zassert_equal(1U, configure_call_count);
+        zassert_equal(BMS_IC_CONF_ALL, configure_flags[0]);
+        zassert_within(4.1F, configure_inputs[0].cell_ov_limit, 0.001F);
+        zassert_within(110.0F, configure_inputs[0].fet_ot_limit, 0.001F);
+        zassert_within(4.1F, bms.ic_conf.cell_ov_limit, 0.001F);
+        zassert_within(110.0F, bms.ic_conf.fet_ot_limit, 0.001F);
+        zassert_within(110.0F, *obj_0xC3.data.f32, 0.001F);
+        zassert_within(4.1F, ic_effective.cell_ov_limit, 0.001F);
+        zassert_within(110.0F, ic_effective.fet_ot_limit, 0.001F);
+        zassert_equal(1U, storage_save_count);
+    }
+}
+
+ZTEST(data_objects, test_parser_mixed_map_ic_failure_rolls_back_full_config)
+{
+    struct bms_temp_monitor monitor_before;
+    struct bms_ic_conf ic_before;
+    char response[32];
+
+    prepare_transaction_test();
+    monitor_before = bms.temp_monitor;
+    ic_before = ic_effective;
+    configure_results[0] = -EIO;
+    configure_results[1] = BMS_IC_CONF_ALL;
+
+    process_conf_map(
+        "=Conf {\"sFetOTLimit_degC\":110.0,\"sCellOvervoltage_V\":4.1}",
+        response, sizeof(response));
+
+    zassert_not_equal(0, strcmp(":84", response));
+    zassert_equal(2U, configure_call_count);
+    zassert_equal(BMS_IC_CONF_ALL, configure_flags[0]);
+    zassert_equal(BMS_IC_CONF_ALL, configure_flags[1]);
+    zassert_within(4.1F, configure_inputs[0].cell_ov_limit, 0.001F);
+    zassert_within(110.0F, configure_inputs[0].fet_ot_limit, 0.001F);
+    zassert_within(4.25F, configure_inputs[1].cell_ov_limit, 0.001F);
+    zassert_within(100.0F, configure_inputs[1].fet_ot_limit, 0.001F);
+    zassert_mem_equal(&monitor_before, &bms.temp_monitor, sizeof(monitor_before));
+    zassert_within(4.25F, bms.ic_conf.cell_ov_limit, 0.001F);
+    zassert_within(100.0F, bms.ic_conf.fet_ot_limit, 0.001F);
+    zassert_within(100.0F, *obj_0xC3.data.f32, 0.001F);
+    zassert_mem_equal(&ic_before, &ic_effective, sizeof(ic_before));
+    zassert_equal(0U, storage_save_count);
+}
+
+ZTEST(data_objects, test_parser_mixed_map_rollback_failure_latches_fail_closed)
+{
+    char response[32];
+
+    prepare_transaction_test();
+    configure_results[0] = -EIO;
+    configure_results[1] = -ENODEV;
+
+    process_conf_map(
+        "=Conf {\"sCellOvervoltage_V\":4.1,\"sFetOTLimit_degC\":110.0}",
+        response, sizeof(response));
+
+    zassert_not_equal(0, strcmp(":84", response));
+    zassert_equal(2U, configure_call_count);
+    zassert_equal(BMS_IC_CONF_ALL, configure_flags[0]);
+    zassert_equal(BMS_IC_CONF_ALL, configure_flags[1]);
+    zassert_true(bms.latched_error_flags & BMS_ERR_TEMP_CONFIG_FAILURE);
+    zassert_false(bms_chg_allowed(&bms));
+    zassert_false(bms_dis_allowed(&bms));
+    zassert_equal(0U, storage_save_count);
 }
 
 ZTEST_SUITE(data_objects, NULL, NULL, NULL, NULL, NULL);

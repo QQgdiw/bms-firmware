@@ -54,6 +54,19 @@ struct temperature_config_snapshot {
 static struct temperature_config_snapshot last_known_good_temp_config;
 static struct temperature_config_snapshot staged_temp_config;
 
+struct conf_transaction_snapshot {
+    float nominal_capacity_Ah;
+    struct bms_ic_conf ic_config;
+    struct bms_temp_monitor_config monitor_config;
+    float ocv_points[NUM_OCV_POINTS];
+    float soc_points[NUM_OCV_POINTS];
+    uint16_t temp_config_schema_version;
+    struct temperature_config_snapshot staged_temp_config;
+    bool valid;
+};
+
+static struct conf_transaction_snapshot conf_transaction;
+
 static void copy_legacy_ic_temperature_config(struct bms_ic_conf *destination,
                                               const struct bms_ic_conf *source)
 {
@@ -86,26 +99,93 @@ static void restore_temperature_config(const struct temperature_config_snapshot 
     copy_ic_temperature_config(&bms.ic_conf, &snapshot->ic_config);
 }
 
-static bool is_temperature_config_object(const struct thingset_data_object *obj)
+static bool temperature_config_changed(const struct temperature_config_snapshot *before)
 {
-    if (obj == NULL) {
-        return false;
+    const struct bms_temp_monitor_config *monitor_before = &before->monitor_config;
+    const struct bms_temp_monitor_config *monitor_after = &staged_temp_config.monitor_config;
+    const struct bms_ic_conf *ic_before = &before->ic_config;
+    const struct bms_ic_conf *ic_after = &staged_temp_config.ic_config;
+
+    return monitor_after->warn_degC != monitor_before->warn_degC
+           || monitor_after->recover_degC != monitor_before->recover_degC
+           || ic_after->dis_ot_limit != ic_before->dis_ot_limit
+           || ic_after->dis_ut_limit != ic_before->dis_ut_limit
+           || ic_after->chg_ot_limit != ic_before->chg_ot_limit
+           || ic_after->chg_ut_limit != ic_before->chg_ut_limit
+           || ic_after->temp_limit_hyst != ic_before->temp_limit_hyst
+           || ic_after->fet_ot_limit != ic_before->fet_ot_limit
+           || ic_after->fet_ot_recovery != ic_before->fet_ot_recovery
+           || ic_after->fet_ot_delay_s != ic_before->fet_ot_delay_s;
+}
+
+static bool non_temperature_config_changed(const struct conf_transaction_snapshot *before)
+{
+    const struct bms_ic_conf *ic_before = &before->ic_config;
+    const struct bms_ic_conf *ic_after = &bms.ic_conf;
+
+    if (bms.nominal_capacity_Ah != before->nominal_capacity_Ah
+        || temp_config_schema_version != before->temp_config_schema_version
+        || ic_after->cell_ov_limit != ic_before->cell_ov_limit
+        || ic_after->cell_ov_reset != ic_before->cell_ov_reset
+        || ic_after->cell_ov_delay_ms != ic_before->cell_ov_delay_ms
+        || ic_after->cell_uv_limit != ic_before->cell_uv_limit
+        || ic_after->cell_uv_reset != ic_before->cell_uv_reset
+        || ic_after->cell_uv_delay_ms != ic_before->cell_uv_delay_ms
+        || ic_after->bal_cell_voltage_diff != ic_before->bal_cell_voltage_diff
+        || ic_after->bal_cell_voltage_min != ic_before->bal_cell_voltage_min
+        || ic_after->bal_idle_delay != ic_before->bal_idle_delay
+        || ic_after->bal_idle_current != ic_before->bal_idle_current) {
+        return true;
     }
 
-    switch (obj->id) {
-    case APP_ID_CONF_DIS_MAX_TEMP:
-    case APP_ID_CONF_DIS_MIN_TEMP:
-    case APP_ID_CONF_CHG_MAX_TEMP:
-    case APP_ID_CONF_CHG_MIN_TEMP:
-    case APP_ID_CONF_TEMP_HYST:
-    case APP_ID_CONF_EXT_TEMP_WARN:
-    case APP_ID_CONF_EXT_TEMP_RECOVER:
-    case APP_ID_CONF_FET_OT_LIMIT:
-    case APP_ID_CONF_FET_OT_RECOVERY:
-    case APP_ID_CONF_FET_OT_DELAY:
+#ifdef CONFIG_BMS_IC_CURRENT_MONITORING
+    if (ic_after->dis_sc_limit != ic_before->dis_sc_limit
+        || ic_after->dis_sc_delay_us != ic_before->dis_sc_delay_us
+        || ic_after->dis_oc_limit != ic_before->dis_oc_limit
+        || ic_after->dis_oc_delay_ms != ic_before->dis_oc_delay_ms
+        || ic_after->chg_oc_limit != ic_before->chg_oc_limit
+        || ic_after->chg_oc_delay_ms != ic_before->chg_oc_delay_ms) {
         return true;
-    default:
-        return false;
+    }
+#endif
+
+    for (size_t i = 0U; i < NUM_OCV_POINTS; i++) {
+        if (ocv_points[i] != before->ocv_points[i]
+            || soc_points[i] != before->soc_points[i]) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+static void capture_conf_transaction(void)
+{
+    conf_transaction.nominal_capacity_Ah = bms.nominal_capacity_Ah;
+    conf_transaction.ic_config = bms.ic_conf;
+    conf_transaction.monitor_config = bms.temp_monitor.config;
+    conf_transaction.temp_config_schema_version = temp_config_schema_version;
+    conf_transaction.staged_temp_config = last_known_good_temp_config;
+
+    for (size_t i = 0U; i < NUM_OCV_POINTS; i++) {
+        conf_transaction.ocv_points[i] = ocv_points[i];
+        conf_transaction.soc_points[i] = soc_points[i];
+    }
+
+    conf_transaction.valid = true;
+}
+
+static void restore_conf_transaction(const struct conf_transaction_snapshot *snapshot)
+{
+    bms.nominal_capacity_Ah = snapshot->nominal_capacity_Ah;
+    bms.ic_conf = snapshot->ic_config;
+    bms.temp_monitor.config = snapshot->monitor_config;
+    temp_config_schema_version = snapshot->temp_config_schema_version;
+    staged_temp_config = snapshot->staged_temp_config;
+
+    for (size_t i = 0U; i < NUM_OCV_POINTS; i++) {
+        ocv_points[i] = snapshot->ocv_points[i];
+        soc_points[i] = snapshot->soc_points[i];
     }
 }
 
@@ -425,64 +505,73 @@ THINGSET_ADD_FN_INT32(APP_ID_INPUT, APP_ID_INPUT_CLEAR_THERMAL, "xClearThermalSh
 int data_objects_update_conf(enum thingset_callback_reason reason,
                              const struct thingset_data_object *obj)
 {
-    if (reason == THINGSET_CALLBACK_POST_WRITE) {
-        int ret;
+    struct conf_transaction_snapshot before;
+    struct bms_context validation_context = {0};
+    struct bms_ic_conf candidate_ic_config;
+    struct bms_ic_conf rollback_ic_config;
+    uint32_t configure_mask;
+    bool temperature_changed;
+    bool non_temperature_changed;
+    int rollback_ret;
+    int ret;
 
-        if (is_temperature_config_object(obj)) {
-            struct bms_context validation_context = {0};
-            struct bms_ic_conf staged_ic_config;
-            struct bms_ic_conf rollback_ic_config;
-            int rollback_ret;
+    ARG_UNUSED(obj);
 
-            if (!last_known_good_temp_config.valid) {
-                return -EACCES;
-            }
-
-            validation_context.temp_monitor.config = staged_temp_config.monitor_config;
-            validation_context.ic_conf = staged_temp_config.ic_config;
-            ret = bms_validate_temperature_config(&validation_context);
-            if (ret != 0) {
-                staged_temp_config = last_known_good_temp_config;
-                return ret;
-            }
-
-            staged_ic_config = bms.ic_conf;
-            copy_ic_temperature_config(&staged_ic_config, &staged_temp_config.ic_config);
-            ret = data_objects_bms_ic_configure(bms.ic_dev, &staged_ic_config,
-                                                BMS_IC_CONF_TEMP_LIMITS);
-            if (ret < 0) {
-                staged_temp_config = last_known_good_temp_config;
-                rollback_ic_config = bms.ic_conf;
-                rollback_ret = data_objects_bms_ic_configure(
-                    bms.ic_dev, &rollback_ic_config, BMS_IC_CONF_TEMP_LIMITS);
-                if (rollback_ret < 0) {
-                    bms.latched_error_flags |= BMS_ERR_TEMP_CONFIG_FAILURE;
-                    return rollback_ret;
-                }
-
-                return ret;
-            }
-
-            bms.temp_monitor.config = staged_temp_config.monitor_config;
-            copy_ic_temperature_config(&bms.ic_conf, &staged_ic_config);
-            capture_temperature_config(&last_known_good_temp_config);
-            staged_temp_config = last_known_good_temp_config;
-        }
-        else {
-            ret = bms_validate_temperature_config(&bms);
-            if (ret != 0) {
-                return ret;
-            }
-
-            ret = data_objects_bms_ic_configure(bms.ic_dev, &bms.ic_conf,
-                                                BMS_IC_CONF_ALL);
-            if (ret < 0) {
-                return ret;
-            }
-        }
-
-        data_objects_storage_save_queued(true);
+    if (reason == THINGSET_CALLBACK_PRE_WRITE) {
+        capture_conf_transaction();
+        return 0;
     }
+
+    if (reason != THINGSET_CALLBACK_POST_WRITE) {
+        return 0;
+    }
+
+    if (!conf_transaction.valid || !last_known_good_temp_config.valid) {
+        return -EACCES;
+    }
+
+    before = conf_transaction;
+    conf_transaction.valid = false;
+    temperature_changed = temperature_config_changed(&before.staged_temp_config);
+    non_temperature_changed = non_temperature_config_changed(&before);
+
+    if (!temperature_changed && !non_temperature_changed) {
+        data_objects_storage_save_queued(true);
+        return 0;
+    }
+
+    validation_context.temp_monitor.config = staged_temp_config.monitor_config;
+    validation_context.ic_conf = staged_temp_config.ic_config;
+    ret = bms_validate_temperature_config(&validation_context);
+    if (ret != 0) {
+        restore_conf_transaction(&before);
+        return ret;
+    }
+
+    candidate_ic_config = bms.ic_conf;
+    copy_ic_temperature_config(&candidate_ic_config, &staged_temp_config.ic_config);
+    configure_mask = non_temperature_changed ? BMS_IC_CONF_ALL
+                                             : BMS_IC_CONF_TEMP_LIMITS;
+    ret = data_objects_bms_ic_configure(bms.ic_dev, &candidate_ic_config, configure_mask);
+    if (ret < 0) {
+        rollback_ic_config = before.ic_config;
+        rollback_ret = data_objects_bms_ic_configure(bms.ic_dev, &rollback_ic_config,
+                                                     configure_mask);
+        restore_conf_transaction(&before);
+        if (rollback_ret < 0) {
+            bms.latched_error_flags |= BMS_ERR_TEMP_CONFIG_FAILURE;
+            return rollback_ret;
+        }
+
+        return ret;
+    }
+
+    bms.ic_conf = candidate_ic_config;
+    bms.temp_monitor.config = staged_temp_config.monitor_config;
+    capture_temperature_config(&last_known_good_temp_config);
+    staged_temp_config = last_known_good_temp_config;
+    data_objects_storage_save_queued(true);
+
     return 0;
 }
 
