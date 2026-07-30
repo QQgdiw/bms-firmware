@@ -11,6 +11,9 @@
 
 #include "button.h"
 #include "data_objects.h"
+#if defined(CONFIG_DISPLAY) && defined(CONFIG_INPUT)
+#include "display_ui.h"
+#endif
 #include "helper.h"
 #include "leds.h"
 #include "thingset.h"
@@ -42,6 +45,13 @@ int main(void)
         LOG_ERR("Failed to start BMS IC safely: %d", err);
         return err;
     }
+
+#if defined(CONFIG_DISPLAY) && defined(CONFIG_INPUT)
+    err = display_ui_init();
+    if (err != 0) {
+        LOG_WRN("Display UI unavailable (%d); BMS protection remains active", err);
+    }
+#endif
 
     button_init();
 

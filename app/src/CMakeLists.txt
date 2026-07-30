@@ -13,3 +13,7 @@ target_sources(app PRIVATE
 )
 
 zephyr_sources_ifdef(CONFIG_SHIELD_UEXT_OLED oled.c)
+
+if(CONFIG_DISPLAY AND CONFIG_INPUT)
+    target_sources(app PRIVATE display_ui.c)
+endif()
