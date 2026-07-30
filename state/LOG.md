@@ -92,3 +92,12 @@
 - 第一次构建在 DTS 阶段发现启用 ESP32 `spi2` 后必须补齐 `#address-cells`/`#size-cells`；第二次编译发现启用 INPUT 后已有 `gpio-keys` 必须声明 `zephyr,code`，现为 GPIO3 电源键补充 `INPUT_KEY_POWER`。
 - 新鲜普通构建、Sysbuild、v0.4.0、v0.3.0 均成功且无 warning；Sysbuild 保持 MCUboot `32288 B@0x0`、App `509116 B@0x10000`。最终 checker 对新 normal/sysbuild 返回 0，对旧无显示构建返回 1。
 - 当前只证明 DTS、Kconfig 和编译合同；ST7735 offset、色序、四边边框和 CST816D 坐标仍必须通过实物验证。
+
+## 2026-07-30：显示/触摸 Task 2
+
+- `59c7407` 增加可降级诊断 UI：四边单像素白框、RGB 色带和触摸十字；UI 初始化失败只记录 warning，BMS 安全启动和保护循环继续运行。
+- 主审发现通用 `CONFIG_DISPLAY && CONFIG_INPUT` 会让其他显示/输入组合误编译 v0.4.2 专属 `cst816d` 模块，`fa6167c` 改为 revision + ST7735R + CST8XX 三重 capability guard。
+- 初次触摸回调只消费 X/Y，未消费 CST8xx 以 `INPUT_BTN_TOUCH + sync` 表达的松手帧；修复后纯状态 helper 覆盖 press/move/release，松手会清除十字。
+- Zephyr 4.4 的笼统 big-endian 注释与具体枚举容易混淆：`PIXEL_FORMAT_RGB_565` 的内存图和官方 sample 都使用 native `uint16_t`，`RGB_565X` 才显式交换字节。本板 `madctl=0` 报告 `RGB_565`，因此不额外交换 `scanline`。
+- 最终新鲜结果：显示聚焦 3/3，完整 integration 6/6 configurations、148/148 cases，无 warning；v0.4.2 普通/Sysbuild 通过，Sysbuild 为 MCUboot `32288 B@0x0`、App `509228 B@0x10000`。此前同一 Task 的 v0.4.0/v0.3.0 重建也通过且显示符号未启用。
+- 离线测试不能确定面板实际 offset、MADCTL 色序或 CST816D 坐标方向，必须用实物四边/三色/四角测试验收。
