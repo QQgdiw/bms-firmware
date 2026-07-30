@@ -27,4 +27,26 @@ ZTEST(display_ui_helpers, test_converts_primary_colors_to_rgb565)
 	zassert_equal(0x0000, display_ui_rgb565(0, 0, 0));
 }
 
+ZTEST(display_ui_helpers, test_touch_press_move_and_release_controls_crosshair)
+{
+	struct display_ui_touch_state state = {0};
+
+	zassert_false(display_ui_touch_update(&state, DISPLAY_UI_TOUCH_X, 90, false));
+	zassert_false(display_ui_touch_update(&state, DISPLAY_UI_TOUCH_Y, -1, false));
+	zassert_true(display_ui_touch_update(&state, DISPLAY_UI_TOUCH_PRESSED, 1, true));
+	zassert_true(state.have_position);
+	zassert_equal(79, state.x);
+	zassert_equal(0, state.y);
+
+	zassert_false(display_ui_touch_update(&state, DISPLAY_UI_TOUCH_X, 79, false));
+	zassert_false(display_ui_touch_update(&state, DISPLAY_UI_TOUCH_Y, 25, false));
+	zassert_true(display_ui_touch_update(&state, DISPLAY_UI_TOUCH_PRESSED, 1, true));
+	zassert_true(state.have_position);
+	zassert_equal(25, state.y);
+
+	zassert_true(display_ui_touch_update(&state, DISPLAY_UI_TOUCH_PRESSED, 0, true));
+	zassert_false(state.have_position);
+	zassert_false(display_ui_touch_update(&state, DISPLAY_UI_TOUCH_PRESSED, 0, true));
+}
+
 ZTEST_SUITE(display_ui_helpers, NULL, NULL, NULL, NULL, NULL);

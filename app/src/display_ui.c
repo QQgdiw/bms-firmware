@@ -26,7 +26,50 @@ uint16_t display_ui_rgb565(uint8_t r, uint8_t g, uint8_t b)
 	return ((uint16_t)(r & 0xF8U) << 8) | ((uint16_t)(g & 0xFCU) << 3) | (b >> 3);
 }
 
-#if defined(CONFIG_DISPLAY) && defined(CONFIG_INPUT)
+bool display_ui_touch_update(struct display_ui_touch_state *state,
+			     enum display_ui_touch_event event, int value, bool sync)
+{
+	switch (event) {
+	case DISPLAY_UI_TOUCH_X: {
+		int x = display_ui_clamp_x(value);
+
+		state->dirty |= !state->x_seen || state->x != x;
+		state->x = x;
+		state->x_seen = true;
+		break;
+	}
+	case DISPLAY_UI_TOUCH_Y: {
+		int y = display_ui_clamp_y(value);
+
+		state->dirty |= !state->y_seen || state->y != y;
+		state->y = y;
+		state->y_seen = true;
+		break;
+	}
+	case DISPLAY_UI_TOUCH_PRESSED: {
+		bool pressed = value != 0;
+
+		state->dirty |= state->pressed != pressed;
+		state->pressed = pressed;
+		break;
+	}
+	}
+
+	if (!sync) {
+		return false;
+	}
+
+	bool have_position = state->pressed && state->x_seen && state->y_seen;
+	state->dirty |= state->have_position != have_position;
+	state->have_position = have_position;
+	bool redraw = state->dirty;
+	state->dirty = false;
+
+	return redraw;
+}
+
+#if defined(CONFIG_BOARD_REVISION_0_4_2) && defined(CONFIG_ST7735R) && \
+    defined(CONFIG_INPUT_CST8XX)
 
 #include <zephyr/device.h>
 #include <zephyr/devicetree.h>
@@ -47,14 +90,7 @@ static const struct device *const touch_dev = DEVICE_DT_GET(DT_NODELABEL(cst816d
 
 static uint16_t scanline[DISPLAY_UI_WIDTH];
 static struct k_spinlock touch_lock;
-static struct {
-	int x;
-	int y;
-	bool have_position;
-	bool x_seen;
-	bool y_seen;
-	bool dirty;
-} touch_state;
+static struct display_ui_touch_state touch_state;
 static atomic_t ui_ready;
 static atomic_t render_warning_reported;
 
@@ -137,31 +173,27 @@ K_WORK_DEFINE(redraw_work, redraw_work_handler);
 static void touch_event_callback(struct input_event *evt, void *user_data)
 {
 	bool redraw = false;
+	enum display_ui_touch_event event;
+	bool handled = true;
 	k_spinlock_key_t key;
 
 	ARG_UNUSED(user_data);
 
-	key = k_spin_lock(&touch_lock);
 	if (evt->type == INPUT_EV_ABS && evt->code == INPUT_ABS_X) {
-		int x = display_ui_clamp_x(evt->value);
-
-		touch_state.dirty |= !touch_state.x_seen || touch_state.x != x;
-		touch_state.x = x;
-		touch_state.x_seen = true;
+		event = DISPLAY_UI_TOUCH_X;
 	} else if (evt->type == INPUT_EV_ABS && evt->code == INPUT_ABS_Y) {
-		int y = display_ui_clamp_y(evt->value);
-
-		touch_state.dirty |= !touch_state.y_seen || touch_state.y != y;
-		touch_state.y = y;
-		touch_state.y_seen = true;
+		event = DISPLAY_UI_TOUCH_Y;
+	} else if (evt->type == INPUT_EV_KEY && evt->code == INPUT_BTN_TOUCH) {
+		event = DISPLAY_UI_TOUCH_PRESSED;
+	} else {
+		handled = false;
 	}
 
-	if (evt->sync) {
-		touch_state.have_position = touch_state.x_seen && touch_state.y_seen;
-		redraw = touch_state.have_position && touch_state.dirty;
-		touch_state.dirty = false;
+	if (handled) {
+		key = k_spin_lock(&touch_lock);
+		redraw = display_ui_touch_update(&touch_state, event, evt->value, evt->sync);
+		k_spin_unlock(&touch_lock, key);
 	}
-	k_spin_unlock(&touch_lock, key);
 
 	if (redraw) {
 		(void)k_work_submit(&redraw_work);
@@ -215,4 +247,4 @@ void display_ui_render_diagnostic(void)
 {
 }
 
-#endif /* CONFIG_DISPLAY && CONFIG_INPUT */
+#endif /* BMS-C1 v0.4.2 ST7735R and CST8XX */

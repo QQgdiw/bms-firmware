@@ -11,7 +11,8 @@
 
 #include "button.h"
 #include "data_objects.h"
-#if defined(CONFIG_DISPLAY) && defined(CONFIG_INPUT)
+#if defined(CONFIG_BOARD_REVISION_0_4_2) && defined(CONFIG_ST7735R) && \
+    defined(CONFIG_INPUT_CST8XX)
 #include "display_ui.h"
 #endif
 #include "helper.h"
@@ -46,7 +47,8 @@ int main(void)
         return err;
     }
 
-#if defined(CONFIG_DISPLAY) && defined(CONFIG_INPUT)
+#if defined(CONFIG_BOARD_REVISION_0_4_2) && defined(CONFIG_ST7735R) && \
+    defined(CONFIG_INPUT_CST8XX)
     err = display_ui_init();
     if (err != 0) {
         LOG_WRN("Display UI unavailable (%d); BMS protection remains active", err);
