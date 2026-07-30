@@ -5,7 +5,7 @@
 当前工程约定：
 
 - 硬件仓库：`E:\hardware\bms-c1`，只读，不在其中修改文件。
-- 固件源码：当前隔离 worktree：`E:\hardware\bms-firmware\.worktrees\bms-c1-v0.4.2-implementation`。
+- 固件源码：规范 checkout 为 `E:\hardware\bms-firmware`；若使用其他 checkout，在 WSL 中通过 `BMS_SOURCE_ROOT` 指定。
 - WSL west 工作区：`/home/crocodile/workspaces/bms-firmware`。
 - 源码在 E 盘；Zephyr、west 元数据、Python 虚拟环境、SDK 和构建树在 WSL ext4。
 - 目标 MCU：ESP32-C3-MINI-1-N4。
@@ -90,7 +90,7 @@ WSL ext4 工作区：
 
 ```bash
 export BMS_WEST_ROOT=/home/crocodile/workspaces/bms-firmware
-export BMS_SOURCE_ROOT=/mnt/e/hardware/bms-firmware/.worktrees/bms-c1-v0.4.2-implementation
+export BMS_SOURCE_ROOT=/mnt/e/hardware/bms-firmware
 
 cd "$BMS_WEST_ROOT"
 source .venv/bin/activate
