@@ -101,3 +101,9 @@
 - Zephyr 4.4 的笼统 big-endian 注释与具体枚举容易混淆：`PIXEL_FORMAT_RGB_565` 的内存图和官方 sample 都使用 native `uint16_t`，`RGB_565X` 才显式交换字节。本板 `madctl=0` 报告 `RGB_565`，因此不额外交换 `scanline`。
 - 最终新鲜结果：显示聚焦 3/3，完整 integration 6/6 configurations、148/148 cases，无 warning；v0.4.2 普通/Sysbuild 通过，Sysbuild 为 MCUboot `32288 B@0x0`、App `509228 B@0x10000`。此前同一 Task 的 v0.4.0/v0.3.0 重建也通过且显示符号未启用。
 - 离线测试不能确定面板实际 offset、MADCTL 色序或 CST816D 坐标方向，必须用实物四边/三色/四角测试验收。
+
+## 2026-07-30：实物 Bring-up 准备
+
+- 清单已生成于 `docs/bring-up/bms-c1-v0.4.2-checklist.md`，记录当前 Sysbuild 的镜像大小、SHA-256、runner 地址、FET-off 门禁和显示/触摸验收表。
+- 只读检查时 Windows `usbipd list` 未显示当前连接的 ESP32-C3，WSL 中也没有 `303a:1001` 或 `/dev/ttyACM*`，因此本轮未执行烧录、复位或实物测试。
+- 当前 runner context 仍为 MCUboot `zephyr.bin@0x0` 和 App `zephyr.signed.bin@0x10000`；设备接入后必须显式烧录两个 domain。
