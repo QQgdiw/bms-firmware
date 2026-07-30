@@ -5,17 +5,50 @@
  */
 
 #include <dt-bindings/bms_ic/bq769x2.h>
+#include <zephyr/dt-bindings/input/input-event-codes.h>
 
 / {
+	chosen {
+		zephyr,display = &st7735s;
+	};
+
 	pcb {
 		version-str = "v0.4.2";
 		version-num = <4>;
+	};
+
+	mipi_dbi {
+		compatible = "zephyr,mipi-dbi-spi";
+		spi-dev = <&spi2>;
+		dc-gpios = <&gpio0 10 GPIO_ACTIVE_HIGH>;
+		write-only;
+		#address-cells = <1>;
+		#size-cells = <0>;
+
+		st7735s: st7735s@0 {
+			compatible = "sitronix,st7735r";
+			reg = <0>;
+			mipi-max-frequency = <DT_FREQ_M(20)>;
+			mipi-mode = "MIPI_DBI_MODE_SPI_4WIRE";
+			width = <80>;
+			height = <160>;
+			x-offset = <24>;
+			y-offset = <0>;
+			madctl = <0x00>;
+			colmod = <0x05>;
+			gamctrp1 = [02 1c 07 12 37 32 29 2d 29 25 2b 39 00 01 03 10];
+			gamctrn1 = [03 1d 07 06 2e 2c 29 2d 2e 2e 37 3f 00 00 02 10];
+		};
 	};
 };
 
 &transceiver0 {
 	/delete-property/ standby-gpios;
 	status = "disabled";
+};
+
+&power_button {
+	zephyr,code = <INPUT_KEY_POWER>;
 };
 
 &pinctrl {
@@ -27,6 +60,29 @@
 			drive-open-drain;
 			output-high;
 		};
+	};
+
+	spim2_default: spim2_default {
+		group1 {
+			pinmux = <SPIM2_SCLK_GPIO6>,
+				 <SPIM2_MOSI_GPIO7>;
+		};
+	};
+};
+
+&spi2 {
+	status = "okay";
+	#address-cells = <1>;
+	#size-cells = <0>;
+	pinctrl-0 = <&spim2_default>;
+	pinctrl-names = "default";
+};
+
+&i2c0 {
+	cst816d: touchscreen@15 {
+		compatible = "hynitron,cst8xx";
+		reg = <0x15>;
+		status = "okay";
 	};
 };
 
