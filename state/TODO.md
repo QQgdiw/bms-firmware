@@ -34,6 +34,8 @@
   - [x] 实现五路外接 NTC 自动识别、飞控报警和遥测。
   - [x] 实现 DCHG/DFETOFF 共享 OTF 硬保护与人工恢复锁存。
   - [ ] 适配显示和触摸。
+    - [x] 声明 v0.4.2 ST7735S SPI/MIPI-DBI 与 CST816D 轮询设备，并完成旧板/Sysbuild 回归。
+    - [ ] 实现可降级的显示/触摸诊断 UI 与 native_sim 测试。
 - [x] 完成温度功能离线自动化测试、四套构建、三版本 DTS 契约、Sysbuild 布局和调试指南。
 - [x] 修复整分支审查的 3 Critical、6 Important、2 Minor，并在 `9345dd8` 上完成 5/5、145/145 新鲜回归和四套重建。
 - [ ] 完成 USB 与实物板分阶段验证。

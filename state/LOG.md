@@ -85,3 +85,10 @@
 - Sysbuild 新鲜布局为 MCUboot `zephyr.bin@0x0`（32288 B）与 App `zephyr.signed.bin@0x10000`（506732 B）；两个 domain 的 `west flash -H` 只读上下文一致，未连接或烧录设备。
 - `git diff --check 654aabb..9345dd8` 通过。GUIDE 已移除临时 worktree 硬编码，改用规范 checkout 和可配置 `BMS_SOURCE_ROOT`。
 - 离线结果仍不能证明 write-only `FET_CONTROL` 对应的实际 MOS 栅极状态；五路外接 NTC、真实 OTF、持续 I2C 故障和人工恢复必须继续做实物验收。
+
+## 2026-07-30：显示/触摸 Task 1
+
+- `01aa2b7` 为 v0.4.2 声明 ST7735S 和 CST816D；显示 Kconfig 放在 revision-specific `app/boards/bms_c1_0_4_2.conf`，避免 v0.4.0/v0.3.0 因缺少 DT node 产生依赖警告。
+- 第一次构建在 DTS 阶段发现启用 ESP32 `spi2` 后必须补齐 `#address-cells`/`#size-cells`；第二次编译发现启用 INPUT 后已有 `gpio-keys` 必须声明 `zephyr,code`，现为 GPIO3 电源键补充 `INPUT_KEY_POWER`。
+- 新鲜普通构建、Sysbuild、v0.4.0、v0.3.0 均成功且无 warning；Sysbuild 保持 MCUboot `32288 B@0x0`、App `509116 B@0x10000`。最终 checker 对新 normal/sysbuild 返回 0，对旧无显示构建返回 1。
+- 当前只证明 DTS、Kconfig 和编译合同；ST7735 offset、色序、四边边框和 CST816D 坐标仍必须通过实物验证。
