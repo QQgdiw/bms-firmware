@@ -22,9 +22,10 @@
 - Core Task 2 已适配并联 FET 与 PCHG 阈值：v0.4.2 使用 `FET Options=0x1C`，旧板保持 `0x1D`；非法/非有限阈值在进入 CONFIG_UPDATE 前返回 `-EINVAL`。
 - Sysbuild 正确布局为 MCUboot `boot_partition@0x0`、App `slot0_partition@0x10000`；烧录前用 `scripts/wsl/check-bms-c1-v042-sysbuild.sh` 检查生成 DTS 与 runners。
 - 温度方案已批准：五路可选外接 10 kΩ/B3435 NTC 使用 `0x0B` 自动识别并仅向飞控报警；DCHG/DFETOFF 板载 NTC 使用共享 OTF 硬保护，默认 100°C/2 s 触发、80°C 恢复，应用层保持人工清除锁存。
-- 2026-07-29 温度功能离线验收完成：BQ769x2 28/28、BMS 62/62、完整 integration 4/4 配置及 111/111 cases 均通过且无警告。
+- 2026-07-30 最终修复后新鲜离线回归：BQ769x2 32/32、BMS 90/90、完整 integration 5/5 配置及 145/145 cases 均通过且无警告。
 - `bms_c1@0.4.2` 普通/Sysbuild、`bms_c1@0.4.0`、`bms_c1@0.3.0` 均构建成功，所有构建目录位于 WSL ext4。
 - v0.4.2 Sysbuild runner 映射为 MCUboot `zephyr.bin@0x0`、App `zephyr.signed.bin@0x10000`；上述结果只证明编译、分区和映射，不代表本轮已完成实物烧录、启动或温度保护验收。
+- 初次整分支审查的 3 Critical、6 Important、2 Minor 已完成修复和范围化复核；修复波为 `d9069ab..9345dd8`，完整证据位于 `state/logs/final-9345dd8-*.log`。
 
 ## 设计入口
 

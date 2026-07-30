@@ -76,3 +76,12 @@
 - 当前 west 对 Sysbuild 根目录执行 `west flash` 会要求选择单个 domain；首次烧录必须显式烧录 `mcuboot` 和 `app`，并在烧录前核对 runners 与 `0x0`/`0x10000` 地址。
 - BQ76952 `FET_CONTROL` 为 write-only。离线测试只能证明关断命令成功送达；实际 MOSFET 栅极和电流路径仍需低功率板级测量。
 - 本轮完成离线测试、四套构建和布局验证，未连接、烧录或启动实物，温度保护实物验收仍未完成。
+
+## 2026-07-30：整分支审查修复与新鲜回归
+
+- 初次整分支审查报告为 3 Critical、6 Important、2 Minor。修复波 `d9069ab..9345dd8` 增加首次完整快照门禁、持续采集故障 fail-closed、统一 checked shutdown、legacy 温度校验、BQ 配置回读、旧板 capability 隔离、异步命令结果、freshness/恢复遥测和单调时间恢复计时。
+- 最终新鲜 Twister：BQ769x2 32/32、BMS 90/90、完整 integration 5/5 configurations 与 145/145 cases，均无 warning。完整回归包含新增 `bq769x2_legacy` 配置，不能继续沿用旧的 4/4、111/111 作为当前规模。
+- 四套构建均成功：`bms_c1@0.4.2` 普通/Sysbuild、`bms_c1@0.4.0`、`bms_c1@0.3.0`；所有输出目录由 `findmnt` 确认为 WSL ext4。
+- Sysbuild 新鲜布局为 MCUboot `zephyr.bin@0x0`（32288 B）与 App `zephyr.signed.bin@0x10000`（506732 B）；两个 domain 的 `west flash -H` 只读上下文一致，未连接或烧录设备。
+- `git diff --check 654aabb..9345dd8` 通过。GUIDE 已移除临时 worktree 硬编码，改用规范 checkout 和可配置 `BMS_SOURCE_ROOT`。
+- 离线结果仍不能证明 write-only `FET_CONTROL` 对应的实际 MOS 栅极状态；五路外接 NTC、真实 OTF、持续 I2C 故障和人工恢复必须继续做实物验收。

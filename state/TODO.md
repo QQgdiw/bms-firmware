@@ -35,6 +35,7 @@
   - [x] 实现 DCHG/DFETOFF 共享 OTF 硬保护与人工恢复锁存。
   - [ ] 适配显示和触摸。
 - [x] 完成温度功能离线自动化测试、四套构建、三版本 DTS 契约、Sysbuild 布局和调试指南。
+- [x] 修复整分支审查的 3 Critical、6 Important、2 Minor，并在 `9345dd8` 上完成 5/5、145/145 新鲜回归和四套重建。
 - [ ] 完成 USB 与实物板分阶段验证。
   - [ ] 显式烧录 MCUboot、App 两个 Sysbuild domain，并验证 App USB console。
   - [ ] 完成五路外接 NTC 热插拔、45/40°C 报警回差和断线锁存实物验收。
