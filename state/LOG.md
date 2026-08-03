@@ -107,3 +107,23 @@
 - 清单已生成于 `docs/bring-up/bms-c1-v0.4.2-checklist.md`，记录当前 Sysbuild 的镜像大小、SHA-256、runner 地址、FET-off 门禁和显示/触摸验收表。
 - 只读检查时 Windows `usbipd list` 未显示当前连接的 ESP32-C3，WSL 中也没有 `303a:1001` 或 `/dev/ttyACM*`，因此本轮未执行烧录、复位或实物测试。
 - 当前 runner context 仍为 MCUboot `zephyr.bin@0x0` 和 App `zephyr.signed.bin@0x10000`；设备接入后必须显式烧录两个 domain。
+
+## 2026-08-03：四页 BMS 状态 UI
+
+- 将本地最新实现节点 `6f0ebb1` 推送为 `origin/feat/bms-c1-v0.4.2-implementation`，并从该节点创建独立 worktree 分支 `feat/bms-c1-v0.4.2-status-ui`；原实现 worktree 的三份未跟踪 evidence 未进入新分支。
+- 不启用 CFB/LVGL。ST7735 RGB565 使用静态 `80 * 160 * 2 = 25600 B` 全帧缓冲和单次 `display_write()`；自有 5x7 字体只覆盖固定的大写仪表标签。
+- BMS 主循环在每个完整采集周期后复制显示快照；渲染与 SPI 写入在独立、最低应用优先级、3072 B 栈的 workqueue 中执行，不持有快照锁。触摸设备未就绪只关闭翻页，不关闭状态显示。
+- 6S 页面固定保留原始 C1-C6 索引，不过滤压紧无效单体，避免中间通道异常时后续编号错位。显示侧 SOC 15/25% 与单体压差 30/80 mV 颜色只用于视觉提示，不改变 BQ76952 或 BMS 保护决策。
+- 正式四页之外保留隐藏诊断模式：长按约 1.5 秒进入/退出，模式内显示四边白框、纯 RGB 色带和按压十字，正常短按仍只循环四个状态页。
+- 首次聚焦构建因 `bms_common.h` 的错误位宏依赖未显式包含 `BIT()` 定义而失败；补充 Zephyr util 依赖后，第二次红灯为故障数量格式缓冲的静态截断告警。扩大固定缓冲后初版聚焦为 12/12，完整回归为 6/6 configurations、157/157 cases，均无 warning。
+- v0.4.2 普通构建 FLASH 508644 B、DRAM 205424 B/378640 B；Sysbuild App FLASH 510180 B、DRAM 199136 B/365328 B。v0.4.0、v0.3.0 回归均无 warning。
+- Sysbuild 布局检查通过：MCUboot `32288 B@0x0`，App `510348 B@0x10000`。Windows checkout 的脚本为 CRLF，WSL 直接执行会命中 `bash\r`；只读校验通过 `sed` 去除输入流行尾后交给 `bash -s`，没有改写脚本。
+- 本轮只完成离线实现与验证；实物仍需核验 RGB/BGR、面板 offset、触摸方向、刷新撕裂、状态文本边界和 UI workqueue 栈峰值。
+
+## 2026-08-03：状态 UI 审查收口
+
+- 只读审查发现采集失败后可能显示 BQ 驱动部分更新值；最终实现将非 fresh 的 SOC、电压、电流、单体、单体数和均衡数全部失效为占位符，页头显示 `WAIT` 或 `STALE`。
+- 可选 NTC 明确区分从未接入 `--`、当前断线 `LOST` 和恢复后仍锁存 `LATCH`；当前过温优先于历史锁存。FET、SHNT、AFE 的有限越界温度按 `-40..125°C` 显示有效范围判为 `INVALID`。
+- BQ76952 的 OTF 为聚合状态，故障文字改为 `BOARD OTF`；FET/SHNT 仅按实测值与运行时 `fet_ot_limit` 比较后分别高亮。实体按钮调用 `bms_shutdown()` 后会在 10 秒等待前补交 `SHUT` 快照。
+- 最终新鲜结果：显示聚焦 18/18，完整 integration 6/6 configurations、163/163 cases，均无 warning。v0.4.2 普通构建 FLASH 508692 B、DRAM 205424/378640 B；Sysbuild App FLASH 510212 B、DRAM 199152/365328 B；v0.4.0、v0.3.0 回归无 warning。
+- 最终布局为 MCUboot `32288 B@0x0`、App signed `510380 B@0x10000`。对应日志为 `status-ui-focused-final.log`、`status-ui-full-final.log`、`status-ui-v042-build-final.log`、`status-ui-v042-sysbuild-final.log` 和 `status-ui-layout-final.log`。
