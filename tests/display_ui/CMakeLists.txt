@@ -7,4 +7,7 @@ project(display_ui_test)
 
 target_sources(app PRIVATE src/display_ui.c)
 target_include_directories(app PRIVATE ../../app/src)
-target_sources(app PRIVATE ../../app/src/display_ui.c)
+target_sources(app PRIVATE
+        ../../app/src/display_ui.c
+        ../../app/src/display_ui_render.c
+)

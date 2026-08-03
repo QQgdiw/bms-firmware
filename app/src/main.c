@@ -67,12 +67,21 @@ int main(void)
         (void)bms_process_measurement_cycle(
             &bms, err, k_uptime_get_32());
 
+#if defined(CONFIG_BOARD_REVISION_0_4_2) && defined(CONFIG_ST7735R) && \
+    defined(CONFIG_INPUT_CST8XX)
+        display_ui_update(&bms);
+#endif
+
         if (button_pressed_for_3s()) {
             LOG_WRN("Button pressed for 3s: shutdown...");
             err = bms_shutdown(&bms);
             if (err < 0) {
                 LOG_ERR("Failed to switch off BMS FETs: %d", err);
             }
+#if defined(CONFIG_BOARD_REVISION_0_4_2) && defined(CONFIG_ST7735R) && \
+    defined(CONFIG_INPUT_CST8XX)
+            display_ui_update(&bms);
+#endif
             /*
              * Wait another 10s for the user to release the button again before actually turning off
              * the BMS IC (otherwise it will immediately restart).
