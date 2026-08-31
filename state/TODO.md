@@ -49,6 +49,99 @@
   - [x] 完成 18/18 聚焦测试、6/6 配置及 163/163 完整回归。
   - [x] 完成 v0.4.2 普通/Sysbuild、v0.4.0、v0.3.0 无 warning 构建及 Sysbuild 布局检查。
 - [ ] 完成 USB 与实物板分阶段验证。
+- [x] 增加 BQ Battery Status（CFGUPDATE/SEC/SS/PF/SD_CMD/SLEEP）阶段诊断日志。
+- [x] 增加 Data Memory echo 第 1/2/100 次采样日志，并对 Data Memory 读取执行 2 ms 时序 A/B。
+- [x] 在 WSL ext4 完成诊断 Sysbuild 重建与布局检查；尚未烧录实物。
+- [x] 增加默认 UNSEAL/FULLACCESS 诊断尝试；密钥状态未达到预期时停止 CFGUPDATE。
+- [x] 将 UNSEAL/FULLACCESS 密钥改为按 TRM 直接以小端字节写入 `0x3E/0x3F`，并完成最新 Sysbuild 重建与布局检查；尚未烧录实物。
+- [x] 将 Data Memory 初始等待由诊断值 2 ms 恢复为原始 50 us；实机确认 `activate=0`、`configure=0`，排除 Data Memory 时序问题。
+- [x] 收尾 Security 正式实现：默认 key 集中为文件内私有常量，双 key 写入归一为独立函数，删除 echo 采样及正常路径 Battery Status 日志，保留明确失败日志并完成最终 Sysbuild/布局检查。
+- [x] 实现 BQ76952 只读电压诊断：全16节 direct command、STACK/PACK/LD raw 与 mV、全部 Cell Gain、高压通道 Gain、Vcell/Vdiv Offset，以及5组150 ms重复采样。
+- [x] 在 WSL ext4 完成 `bms-c1-v0.4.2-status-ui-bq-voltage-diag1` Sysbuild 和双镜像布局检查；未烧录、未提交。
+- [ ] 烧录电压诊断镜像并采集完整日志，区分 Cell ADC校准、TOS/PACK/LD校准、Offset、采样稳定性或BQ内部测量链异常。
+- [x] 用`bq-voltage-diag2`替代diag1输出：在FULLACCESS且CFGUPDATE=0读取Cell1~6及高压通道实际Calibration、DASTATUS1/2 Cell ADC counts和READ_CAL1高压ADC counts。
+- [x] 在WSL ext4完成`bms-c1-v0.4.2-status-ui-bq-voltage-diag2` Sysbuild与布局检查；未烧录、未提交。
+- [ ] 烧录diag2并采集从`BQ voltage diag2`到原一致性失败的完整日志，判断异常位于Raw ADC还是校准转换阶段。
+- [x] 完成 LED 软件链静态核对并实现 `led-diag1`：确认 `leds.c` 编入 App、静态线程进入 ELF、最终 DTS 为红 GPIO1/绿 GPIO0 且 ACTIVE_HIGH；新增一次性 700 ms 自检及 GPIO ready/configure/set 诊断。
+- [x] 在 WSL ext4 完成 `bms-c1-v0.4.2-status-ui-led-diag1` Sysbuild、warning/error 扫描及双镜像布局检查；未烧录、未提交。
+- [ ] 烧录 `led-diag1`，观察红/绿/双亮自检并采集 `LED thread started` 至首条 `LED update` 日志；若 GPIO 调用均返回 0 而 LED 不亮，测量 GPIO0/GPIO1、串联电阻和 LED 两端电压。
+- [x] 将 LED 线程诊断栈由 256 B 临时提高到 1024 B，并把无缓冲入口标记 `LED THREAD ENTRY` 放在所有日志、ready 检查和 GPIO 操作之前。
+- [x] 在 WSL ext4 完成 `bms-c1-v0.4.2-status-ui-led-stack-diag1` Sysbuild、ELF栈大小/入口字符串核对、warning/error扫描及双镜像布局检查；未烧录、未提交。
+- [ ] 烧录 `led-stack-diag1`：若出现入口打印和三阶段自检，则验证256 B线程栈不足假设；若入口打印仍完全缺失，转查静态线程调度/初始化时序，而非继续盲目增栈。
+- [x] 核对Zephyr 4.4静态线程初始化顺序：GPIO为POST_KERNEL初始化，零延迟静态线程在APPLICATION初始化后调度；ready失败不能解释其前置`printk`消失。
+- [x] 保持1024 B栈和入口`printk`，仅将`K_THREAD_DEFINE`启动delay由0改为2000 ms，并完成`led-delay-diag1` Sysbuild、ELF及布局检查。
+- [ ] 烧录`led-delay-diag1`并从复位开始连续捕获串口/GPIO；若仍无入口，优先核验烧录镜像身份和静态线程是否获得调度，再检查主线程是否长期占用更高优先级。
+- [x] 构建LED显式启动A/B：静态线程delay设为`SYS_FOREVER_MS`，主线程在`button_init()`后打印身份标记并调用`k_thread_start(leds)`；保留1024 B栈、入口标记和三阶段自检。
+- [x] 在WSL ext4完成`bms-c1-v0.4.2-status-ui-led-explicit-start-diag1` Sysbuild、双标记/线程符号/栈大小及布局检查；未烧录、未提交。
+- [ ] 烧录显式启动版：比较`MAIN START LED THREAD`与`LED THREAD ENTRY`。前者也缺失优先指向镜像/执行路径，只有前者出现则指向线程启动或调度，二者均出现后再判断GPIO ready/configure/set及硬件链路。
+- [x] 仅将`leds_update_thread`改为标准`void (*)(void *, void *, void *)`入口签名，保留显式启动、1024 B栈、入口打印及GPIO自检。
+- [x] 在WSL ext4完成`bms-c1-v0.4.2-status-ui-led-entry-signature-diag1` Sysbuild、线程符号/双标记及布局检查；未烧录、未提交。
+- [ ] 烧录标准入口签名版；若仍只有main标记，下一步采集线程状态并强制让高优先级main阻塞，以区分未就绪/挂起与低优先级调度饥饿。
+- [x] 增加LED tid及start前/start后/main休眠20 ms后三阶段`k_thread_state_str()`输出，不改优先级或业务控制。
+- [x] 在WSL ext4完成`bms-c1-v0.4.2-status-ui-led-thread-state-diag1` Sysbuild、状态API/线程符号/诊断字符串和双镜像布局检查；未烧录、未提交。
+- [ ] 烧录线程状态版并回传从`LED THREAD STATE before start`到`after main sleep`的完整顺序，以及是否出现`LED THREAD ENTRY`和三阶段GPIO自检。
+- [x] 实机确认LED线程状态为`sleeping -> queued -> queued`，`k_thread_start()`成功但main休眠期间仍未获得调度；优先级4在当前0..14有效范围内。
+- [x] 增加start后和main休眠20 ms后两次`k_thread_foreach_unlocked()`清单，输出name/tid/prio/state/current，不改变任何线程优先级。
+- [x] 在WSL ext4完成`bms-c1-v0.4.2-status-ui-led-thread-dump-diag1` Sysbuild、线程遍历API/字符串/栈及布局检查；未烧录、未提交。
+- [ ] 烧录线程清单版并回传两个`THREAD DUMP BEGIN/END`区间，找出优先级高于4且持续queued/current的线程。
+- [x] 只读追踪ThingSet：CAN地址发现异步错误来自`thingset_can`且该线程已pending；持续queued的是优先级2的SDK workqueue。
+- [x] 确认Live reporting周期可写并持久化，但CAN/Serial/BLE/WebSocket周期处理均缺少period=0保护；零周期会立即重投递work。
+- [x] 增加运行时只读`THINGSET LIVE: enable=... period_ms=...`打印并完成`thingset-live-period-diag1` Sysbuild/布局检查；未烧录、未提交。
+- [ ] 烧录周期诊断版并回传`THINGSET LIVE`行；若period=0则设计最小校验/恢复策略，未确认前不写NVM或自动修改配置。
+- [x] 实机确认`THINGSET LIVE: enable=1 period_ms=1000`，排除NVM零周期假设。
+- [x] 定位ThingSet SDK文本报告长度符号转换缺陷：Serial/Bluetooth/WebSocket未检查`thingset_report_path()`负返回值就传给`size_t len`发送函数；CAN/Shell已有安全检查。
+- [x] 在本地独立`thingset-zephyr-sdk`仓库为三条路径加入`len <= 0`解锁/返回保护及负值日志，并完成`thingset-report-len-fix-diag1` Sysbuild/布局检查；未提交。
+- [ ] 烧录修复诊断版，确认是否出现`Failed to generate serial/Bluetooth report`、`LED THREAD ENTRY`、三阶段LED自检，以及display/input/shell线程是否恢复运行。
+- [x] 实机确认Serial/Bluetooth均报`-225`（Response Too Large），边界保护后SDK workqueue、LED/display/input/shell调度恢复；LED GPIO ready/configure/set均成功。
+- [x] 实机确认LED软件控制正常；后续不亮定位为接口接触不良，连接恢复后无需修改LED GPIO驱动。
+- [x] 实测Serial/Bluetooth `mLive`文本均为1210 B；v0.4.2正式采用2048 B共享TX缓冲区并删除一次性长度测量日志，保留非正长度保护。
+- [x] 将SDK修复持久化到`QQgdiw/thingset-zephyr-sdk`的`fix/bms-c1-live-reporting`分支（`c75f513d`），更新manifest固定提交，并删除线程清单、显式启动和LED自检等临时诊断代码。
+- [x] 删除LED三阶段自检、线程状态/清单、显式启动和ThingSet周期等临时诊断，恢复LED静态线程自动启动；保留1024 B栈和必要GPIO错误日志。
+- [x] 将v0.4.2红绿耦合LED改为互斥状态指示：fail-closed红常亮、普通故障红快闪、NORMAL绿常亮、CHG/DIS绿闪、OFF绿心跳、正常SHUTDOWN熄灭。
+- [x] 在WSL ext4完成`bms-c1-v0.4.2-status-ui-led-coupled-final1` Sysbuild；warning/error=0，双镜像布局检查通过，未烧录、未提交。
+- [ ] 实机确认互斥LED状态表，重点观察NORMAL绿常亮、故障红闪和fail-closed红常亮，示波器确认GPIO0/GPIO1不同时为高。
+- [x] 修复BQ激活配置失败时跳过`EXIT_CFGUPDATE`的问题；启动进入配置前会识别并退出遗留`CFGUPDATE=1`，等待250 ms后再运行voltage diag2。
+- [x] v0.4.2临时设置ThingSet共享TX缓冲区为4096 B，并在Serial/Bluetooth首次成功生成`mLive`时各打印一次实际报文长度。
+- [x] 完成`bms-c1-v0.4.2-status-ui-cfgupdate-recovery-thingset-len-diag1` Sysbuild与布局检查；warning/error=0，未烧录、未提交。
+- [x] 实机确认遗留`CFGUPDATE=1 -> EXIT_CFGUPDATE -> CFGUPDATE=0`恢复正常；Serial/Bluetooth `mLive`均为1210 B，据此采用2048 B正式缓冲区并删除长度诊断。
+- [x] 将电压诊断收敛为单条Cell1~Cell6/STACK/PACK/LD摘要，删除Calibration、Raw ADC与普通BQ子命令写日志；保留关键Security、CFGUPDATE和fail-closed错误。
+- [x] 将ThingSet CAN地址claim/discovery失败日志分别限频为每30秒最多一条。
+- [x] 完成`bms-c1-v0.4.2-status-ui-formal-rc1` Sysbuild；warning/error=0，布局MCUboot 32288 B@0x0、App 512204 B@0x10000，未烧录、未提交。
+- [ ] 实机验收正式候选版：确认单行`Voltage:`、无长度/Raw ADC/BQ子命令刷屏、CAN同类错误30秒限频、互斥LED与BMS启动正常。
+- [x] 关机后无USB实测BQ U4.41(LD)约0.40 V、U4.22(TS2/WAKE)约3.26 V，排除LD高于2.25 V或TS2低于0.7 V阻塞完整SHUTDOWN。
+- [x] 建立`debug/bms-c1-v0.4.2-hw-bringup`，记录SHUTDOWN写入返回值、命令前Battery Status/FET Status/PACK/LD/延时配置及命令后2 ms有限状态探测；未改变命令协议。
+- [x] 完成`bms-c1-v0.4.2-status-ui-shutdown-diag1` Sysbuild；warning/error=0，布局MCUboot 32288 B@0x0、App 512652 B@0x10000，未烧录、未提交。
+- [x] 实机确认关机时`SEC=3/SEALED`、`SD_CMD=0`；单次SHUTDOWN写返回0但2 ms后`SD_CMD`仍为0，根因确认为SEALED状态缺少第二次连续`0x0010`。
+- [x] 实现SEC感知关机：SEALED连续发送两次、UNSEALED/FULLACCESS发送一次；两次SEALED命令之间仅等待500 µs且无其他BQ访问，每次写入均有错误处理。
+- [x] 删除SEALED关机路径中必然失败的`0x9252/0x9253` Data Memory诊断，保留Battery Status/FET/PACK/LD和命令后SD_CMD验证。
+- [x] 完成`bms-c1-v0.4.2-status-ui-shutdown-diag2` Sysbuild；warning/error=0，布局MCUboot 32288 B@0x0、App 512844 B@0x10000，未烧录、未提交。
+- [x] 实机确认`SEC=3 commands=2`、两次写入均为0、`SD_CMD=1`，随后USB端口因设备掉电消失；完整关机及按钮重新开机已恢复。
+- [x] 使用RAM延迟重放捕获真实冷唤醒结果：activate=0、configure=0、overall=0，确认BQ启动、配置和fail-closed均未在启动阶段失败。
+- [x] 延迟重放同时打印15/30/60秒时的实时BMS state、IC/effective/latched error flags、last fault和连续采集失败次数。
+- [x] 完成`bms-c1-v0.4.2-status-ui-startup-live-replay-diag2` Sysbuild；warning/error=0，布局MCUboot 32288 B@0x0、App 513180 B@0x10000，ELF包含REPLAY/LIVE字符串，未烧录、未提交。
+- [x] 实机`STARTUP DIAG LIVE`确认：IC错误为0、采集连续成功，但软件锁存`0x00008000/BMS_ERR_TEMP_SENSOR_FAILURE`，状态停留OFF并红色频闪。
+- [x] 记录第一次完整采集及15/30/60秒实时的MOSFET(DCHG)和分流器(DFETOFF)温度；记录发生在温度锁存处理前且不增加BQ访问。
+- [x] 完成`bms-c1-v0.4.2-status-ui-temperature-first-sample-diag3` Sysbuild；warning/error=0，布局MCUboot 32288 B@0x0、App 513308 B@0x10000，ELF包含FIRST/LIVE温度字符串，未烧录、未提交。
+- [x] 实机确认首次MOSFET/分流器温度均为−273.150°C（BQ原始温度值0），15/30秒后稳定为约27.15/27.75°C；根因为首帧温度转换未就绪触发永久软件锁存。
+- [x] 实现安全启动温度资格确认：未有效时保持OFF，首个有效样本放行，持续5秒无效锁存传感器故障；运行期无效仍立即锁存。
+- [x] 删除`STARTUP DIAG/LIVE/TEMP`重放线程、快照字段和临时输出，ELF确认无对应字符串。
+- [x] 补充启动瞬态恢复、5秒超时、运行期立即锁存测试，并使BQ模拟器支持默认UNSEAL/FULLACCESS协议及逐测试Security复位。
+- [x] 完整native_sim回归6/6 configurations、165/165 cases通过，无warning。
+- [x] 完成`bms-c1-v0.4.2-status-ui-board-temp-qualification-rc1` Sysbuild；warning/error=0，布局MCUboot 32288 B@0x0、App 513004 B@0x10000，未烧录、未提交。
+- [x] 实机冷关机再唤醒通过：温度资格确认行为符合预期，随后进入NORMAL并保持绿灯常亮，不再锁存`0x00008000`。
+- [x] 完成正式调试痕迹清理；保留Security/CFGUPDATE、fail-closed、启动失败和SHUTDOWN协议错误日志。
+- [x] 正式清理后完整native_sim回归6/6 configurations、165/165 cases通过且无warning。
+- [x] 完成`bms-c1-v0.4.2-status-ui-formal-final` Sysbuild；warning/error=0，布局MCUboot 32288 B@0x0、App 512588 B@0x10000。
+- [ ] 根据冷唤醒日志实施有边界的阶段性ready/retry；不得用无证据的固定长延时或清除fail-closed掩盖启动失败。
+- [x] 按用户建议制作5秒冷启动延时A/B，使USB先接入并让BQ完成唤醒；仅限v0.4.2调试分支，明确不作为正式修复。
+- [x] 完成`bms-c1-v0.4.2-status-ui-cold-start-delay-diag1` Sysbuild；warning/error=0，布局MCUboot 32288 B@0x0、App 512908 B@0x10000，未烧录、未提交。
+- [x] 实机确认5秒guard后仍由绿色频闪转为红色频闪，固定延时A/B失败并已从代码删除。
+- [x] 增加本次运行RAM启动诊断快照及15/30/60秒独立线程重放；不跨复位，不改变BQ、Security、fail-safe或状态机判断。
+- [x] 完成`bms-c1-v0.4.2-status-ui-startup-replay-diag1` Sysbuild；warning/error=0，布局MCUboot 32288 B@0x0、App 513036 B@0x10000，ELF包含重放字符串，未烧录、未提交。
+- [x] 实机通过usbipd attach抓到30/60秒重放：快照均为`activate=0 configure=0 overall=0 state=0 flags=0 fault=0 shutdown=0`。
+- [x] 根据首轮实测和 6S2P 电池规格，修正 v0.4.2 默认电芯掩码为 VC0..VC5，并设置 10 Ah/NMC 默认配置；仍需实物确认 BQ 唤醒和 I2C 通信。
+  - [x] 增加启动、fail-closed、FET 关断和 BQ OFF/SHUTDOWN 子命令诊断日志；诊断构建 `bms-c1-v0.4.2-status-ui-diag2` 已成功。
+  - [ ] 用诊断日志与 REG18/SDA/SCL/WAKE 波形对齐，确认 ACK 错误和 REG18 掉电是否同一事件。
   - [x] 生成当前镜像指纹、双 domain 烧录和低功率显示/触摸实物清单。
   - [ ] 显式烧录 MCUboot、App 两个 Sysbuild domain，并验证 App USB console。
   - [ ] 完成五路外接 NTC 热插拔、45/40°C 报警回差和断线锁存实物验收。

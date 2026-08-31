@@ -20,6 +20,7 @@ LOG_MODULE_REGISTER(bms, CONFIG_LOG_DEFAULT_LEVEL);
 #define BMS_THERMAL_RECOVERY_DEGC      80.0F
 #define BMS_THERMAL_RECOVERY_CURRENT_A 1.0F
 #define BMS_THERMAL_RECOVERY_TIME_MS   30000U
+#define BMS_BOARD_TEMP_QUALIFICATION_TIMEOUT_MS 5000U
 /* Permit one missed nominal poll; longer fresh-sample gaps break continuity. */
 #define BMS_THERMAL_MAX_FRESH_GAP_MS   (2U * CONFIG_BMS_IC_POLLING_INTERVAL_MS)
 
@@ -115,6 +116,9 @@ void bms_init_runtime(struct bms_context *bms)
     bms->temperatures_fresh = false;
     bms->last_fault_errno = 0;
     bms->last_shutdown_errno = 0;
+    bms->board_temperatures_qualified = false;
+    bms->board_temperature_qualification_tracking = false;
+    bms->board_temperature_qualification_start_ms = 0U;
     bms->has_complete_snapshot = false;
     bms->soc_initialized = false;
     bms->consecutive_acquisition_failures = 0U;
@@ -338,6 +342,8 @@ int bms_shutdown(struct bms_context *bms)
         return -EINVAL;
     }
 
+    LOG_DBG("BMS shutdown requested: state=%d", bms->state);
+
     ret = bms_ic_set_switches(bms->ic_dev, BMS_SWITCH_DIS, false);
     chg_ret = bms_ic_set_switches(bms->ic_dev, BMS_SWITCH_CHG, false);
     bms->state = BMS_STATE_SHUTDOWN;
@@ -354,6 +360,8 @@ int bms_fail_closed(struct bms_context *bms, uint32_t error_flag, int fault_errn
 
     bms->latched_error_flags |= error_flag;
     bms->last_fault_errno = fault_errno;
+
+    LOG_ERR("Fail-closed: flags=0x%08x errno=%d", error_flag, fault_errno);
 
     return bms_shutdown(bms);
 }
@@ -410,6 +418,10 @@ int bms_process_measurement_cycle(struct bms_context *bms, int acquisition_resul
     }
     else {
         bms_soc_update(bms);
+    }
+
+    if (!bms->board_temperatures_qualified) {
+        return -EAGAIN;
     }
 
     bms_state_machine(bms);
@@ -554,7 +566,34 @@ void bms_temperature_update(struct bms_context *bms, bool temperatures_fresh,
         bms->latched_error_flags |= BMS_ERR_FET_OVERTEMP;
     }
 
-    if (temperatures_fresh && !board_temperatures_valid(bms)) {
+    if (!bms->board_temperatures_qualified) {
+        if (temperatures_fresh && board_temperatures_valid(bms)) {
+            uint32_t qualification_ms =
+                bms->board_temperature_qualification_tracking
+                    ? now_ms - bms->board_temperature_qualification_start_ms
+                    : 0U;
+
+            bms->board_temperatures_qualified = true;
+            bms->board_temperature_qualification_tracking = false;
+            LOG_INF("Board temperatures qualified after %u ms", qualification_ms);
+        }
+        else if (temperatures_fresh) {
+            if (!bms->board_temperature_qualification_tracking) {
+                bms->board_temperature_qualification_tracking = true;
+                bms->board_temperature_qualification_start_ms = now_ms;
+                LOG_WRN("Board temperatures not ready; holding BMS OFF for up to %u ms",
+                        BMS_BOARD_TEMP_QUALIFICATION_TIMEOUT_MS);
+            }
+            else if (!(bms->latched_error_flags & BMS_ERR_TEMP_SENSOR_FAILURE)
+                     && now_ms - bms->board_temperature_qualification_start_ms
+                            >= BMS_BOARD_TEMP_QUALIFICATION_TIMEOUT_MS) {
+                bms->latched_error_flags |= BMS_ERR_TEMP_SENSOR_FAILURE;
+                LOG_ERR("Board temperature qualification failed after %u ms",
+                        BMS_BOARD_TEMP_QUALIFICATION_TIMEOUT_MS);
+            }
+        }
+    }
+    else if (temperatures_fresh && !board_temperatures_valid(bms)) {
         bms->latched_error_flags |= BMS_ERR_TEMP_SENSOR_FAILURE;
     }
 
@@ -723,14 +762,19 @@ int bms_startup(struct bms_context *bms)
         return -EINVAL;
     }
 
+    LOG_INF("BMS startup: activating IC");
+
     ret = bms_ic_set_mode(bms->ic_dev, BMS_IC_MODE_ACTIVE);
+    LOG_INF("BMS startup: activate result=%d", ret);
     if (ret < 0) {
         shutdown_ret =
             bms_fail_closed(bms, BMS_ERR_TEMP_CONFIG_FAILURE, ret);
         return shutdown_ret < 0 ? shutdown_ret : ret;
     }
 
-    return bms_startup_configure(bms);
+    ret = bms_startup_configure(bms);
+    LOG_INF("BMS startup: configure result=%d", ret);
+    return ret;
 }
 
 int bms_temp_config_migrate(struct bms_context *bms, uint16_t stored_version)

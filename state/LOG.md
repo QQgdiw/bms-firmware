@@ -1,5 +1,22 @@
 # 项目排障与决策日志
 
+## 2026-08-28：BQ76952 Data Memory 诊断 A/B
+
+- 基于实物已确认的前提：VC 采样链修复后 REG18 稳定约 1.8 V，BQ 进入 ACTIVE，地址 0x08、DEVICE_NUMBER、6 节电芯读取正常；当前失败集中在 Data Memory 地址 0x92FA~0x9302 的 0x3E/0x3F 地址 echo 超时。
+- `bq769x2_config_update_mode()` 现在在 SET/EXIT 前后及模式确认时打印 Battery Status 原始值和 CFGUPDATE、SEC、SS、PF、SD_CMD、SLEEP 位，用于区分密封状态与配置模式未进入。
+- `bq769x2_data_read()` 现在记录失败时第 1、2、100 次 0x3E/0x3F echo；不在循环内逐次打印，避免串口刷屏。
+- 仅当目标地址属于 Data Memory（0x9180~0x93FF）时，地址写入后的首次等待从 50 us 临时增加到 2 ms；普通 Subcommand 时序不变。该改动是 A/B 诊断，不代表最终时序结论。
+- 诊断 Sysbuild 构建目录：`/home/crocodile/workspaces/bms-firmware/build/bms-c1-v0.4.2-status-ui-bq-dm-diag1`；构建日志：`state/logs/bq-dm-diag1-build.log`；布局日志：`state/logs/bq-dm-diag1-layout.log`。构建树位于 WSL ext4，布局为 MCUboot `zephyr.bin@0x0`、App `zephyr.signed.bin@0x10000`，App 约 511100 B。
+- 本轮未执行 west flash、未修改硬件目录、未提交 Git。实物验证时重点观察：`SEC=...` 是否 SEALED、`CFGUPDATE=1` 是否成立，以及 echo 是否固定为旧地址/全零或跳变为其他合法地址。
+- 后续安全诊断增加：当 `SEC=3` 时仅按 BQ76952 要求将默认 UNSEAL `0x0414, 0x3672` 的小端字节直接写入 `0x3E/0x3F`，确认 `SEC=2` 后再写入默认 FULLACCESS `0xFFFF, 0xFFFF`，确认 `SEC=1` 才发送 SET_CFGUPDATE；任一步失败即返回错误并停止配置，不改变 fail-safe。
+
+## 2026-08-27：首轮 6S 实物诊断
+
+- 实测电池包/BAT 为 24.43 V，但 REG18、REG1 均为 0 V；串口首次 I2C 访问连续返回 `-14`，设备号读取失败。
+- 结合 BQ76952 数据手册和原理图，REG18=0 V 与 BQ SHUTDOWN 状态一致；BAT 有电不等于芯片处于 NORMAL。当前板上 RST_SHUT 直接接地，WAKE/TS2 通过 TP15、R54=5.1 kΩ 引出，唤醒应优先使用硬件 WAKE 测试，不可由 I2C 软件完成。
+- v0.4.2 overlay 原先继承公共 `used-cell-channels = <0xFFFF>`，与 6S 仅使用 VC0..VC5 的接线不符，已覆盖为 `<0x003F>`。同时 v0.4.2 专属 Kconfig 设为 `CONFIG_BAT_CAPACITY_AH=10`、`CONFIG_CELL_TYPE_NMC=y`；旧 revision 不继承这些默认值。
+- 实物唤醒前的门禁测量：`+3V3`、SDA(GPIO8)、SCL(GPIO9) 空闲电平约 3.3 V；仅在确认 TP15/WAKE 后使用限流电阻短接到 BMS GND 唤醒，随后等待约 300 ms 并复位 MCU。
+
 ## 2026-07-19：环境 Task 1 验收
 
 - 真实 bootstrap 日志：`state/logs/zephyr-bootstrap.log`；guard 与验证日志分别为 `environment-task-1-guard-green.log`、`environment-task-1-verify.log`。
@@ -127,3 +144,232 @@
 - BQ76952 的 OTF 为聚合状态，故障文字改为 `BOARD OTF`；FET/SHNT 仅按实测值与运行时 `fet_ot_limit` 比较后分别高亮。实体按钮调用 `bms_shutdown()` 后会在 10 秒等待前补交 `SHUT` 快照。
 - 最终新鲜结果：显示聚焦 18/18，完整 integration 6/6 configurations、163/163 cases，均无 warning。v0.4.2 普通构建 FLASH 508692 B、DRAM 205424/378640 B；Sysbuild App FLASH 510212 B、DRAM 199152/365328 B；v0.4.0、v0.3.0 回归无 warning。
 - 最终布局为 MCUboot `32288 B@0x0`、App signed `510380 B@0x10000`。对应日志为 `status-ui-focused-final.log`、`status-ui-full-final.log`、`status-ui-v042-build-final.log`、`status-ui-v042-sysbuild-final.log` 和 `status-ui-layout-final.log`。
+- 诊断构建 `bms-c1-v0.4.2-status-ui-diag2` 已加入 BMS 启动/关断、fail-closed、BQ mode 和 data-write 地址日志；构建成功，FLASH 使用 508964 B。
+- 静态追踪证实启动失败调用 `bms_shutdown()` 只发送 FET_CONTROL；显式 `BQ769X2_SUBCMD_SHUTDOWN (0x0010)` 仅在长按按钮后的 `BMS_IC_MODE_OFF` 路径发送，不能据此解释启动时 REG18 掉电。
+- KiCad 只读分析确认 `REG18 -> JP4 -> U3 EN`，`WAKE/TS2` 通过 R54=5.1 kΩ 接 BTN_HIGH/TP15，I2C 地址为 0x08、SDA=GPIO8、SCL=GPIO9。
+- BQ76952 数据手册证据：REG18 是内部 1.8 V LDO；SCL/SDA 的数字 VIH 典型门限为 0.66 x VREG18，热敏/ADC 配置下多功能脚输入上限为 VREG18+0.3 V；I2C ACK 错误在 Zephyr ESP32 驱动中返回 -EFAULT(-14)。原理图 R32/R33 当前上拉到 +3V3，需实物核查其与 BQ 1.8 V I/O 电平的兼容性以及是否造成 ACK 失败。
+
+## 2026-08-28：BQ 安全解锁诊断镜像
+
+- `bq769x2_interface.c` 新增最小 `SEC=3 -> UNSEAL -> SEC=2 -> FULLACCESS -> SEC=1` 流程；默认 key 不匹配或状态未变化时返回错误，不继续 `SET_CFGUPDATE`/Data Memory 初始化。
+- 安全 key 按 BQ76952 TRM 通过单次两字节 I2C 事务连续写 `0x3E/0x3F`，每个 16 位 word 使用小端字节序；未使用普通 Subcommand checksum/length 封装。key 值不写入日志。
+- 最新 Sysbuild 构建目录：`/home/crocodile/workspaces/bms-firmware/build/bms-c1-v0.4.2-status-ui-bq-security-diag2`；构建成功，MCUboot `zephyr.bin` 32288 B，App `zephyr.signed.bin` 511772 B。
+- 最新布局检查通过：MCUboot `zephyr.bin@0x0`，App `zephyr.signed.bin@0x10000`。本轮未执行实物烧录。
+
+## 2026-08-28：Data Memory 50 us A/B 镜像
+
+- 保留已通过实机验证的默认 UNSEAL、FULLACCESS、SET_CFGUPDATE 流程和 Security/BMS 启动诊断日志，仅将 `bq769x2_data_read()` 的首次等待从诊断值 2 ms 恢复为原始 50 us。
+- 独立构建目录为 `/home/crocodile/workspaces/bms-firmware/build/bms-c1-v0.4.2-status-ui-bq-security-50us-ab`；本轮不处理地址发现、触摸或启动早期 chip-id 日志，也不执行实物烧录。
+- Sysbuild 构建和布局检查通过：MCUboot `zephyr.bin` 32288 B 写入 `0x0`，App `zephyr.signed.bin` 511772 B 写入 `0x10000`；是否仍能得到 `activate=0`、`configure=0` 必须由本镜像实机日志判定。
+
+## 2026-08-28：BQ Security 正式收尾
+
+- 50 us A/B 镜像实机确认 `SEC=3 -> 2 -> 1`、`CFGUPDATE=1`、`activate=0`、`configure=0`、`error flags=0`；因此 0x92FA~0x9302 失败根因是 SEALED 状态，2 ms Data Memory 等待不是修复条件。
+- 正式实现保留 50 us 原始等待；默认 UNSEAL/FULLACCESS key 集中为 `bq769x2_interface.c` 文件内私有常量，并通过独立 key-pair helper 连续写入，不记录 key 内容。
+- 删除 Data Memory echo 第 1/2/100 次采样，以及 UNSEAL/FULLACCESS/CFGUPDATE 正常路径 Battery Status 日志；保留 UNSEAL、FULLACCESS、SET/EXIT_CFGUPDATE 和 CFGUPDATE 状态确认的错误日志。
+- 最终 Sysbuild 位于 `/home/crocodile/workspaces/bms-firmware/build/bms-c1-v0.4.2-status-ui-bq-security-final`；构建成功，布局检查为 MCUboot `zephyr.bin` 32288 B @ `0x0`、App `zephyr.signed.bin` 511292 B @ `0x10000`。
+
+## 2026-08-30：BQ 电压测量只读诊断镜像
+
+- 实机新现象：真实6S电池在BQ引脚侧约25.12 V；驱动测得 Cell1~6 求和24656 mV、Stack 23740 mV，原有一致性检查按设计返回失败并触发 fail-closed。本轮不调整容差或安全路径。
+- `bq769x2_detect_cells()` 在原一致性判断前、每次激活仅执行一次只读诊断：读取Cell1~16，输出STACK/PACK/LD的signed I2 raw和`raw*10 mV`，读取全部16路Cell Gain、PACK/TOS/LD/ADC Gain、Vcell/Vdiv Offset，并完成5组150 ms间隔的Cell1~6和高压通道采样。
+- 诊断读取失败只记录错误，不并入原检测算法的错误码；诊断不写Data Memory、不修改`vcell_mode`、Security、50 us时序、FET、fail-safe或硬件目录。
+- TI TRM类型证据保存于`state/evidence/bq76952-voltage-diagnostic-sources.json`：Cell/ADC Gain和两项Offset为I2，PACK/TOS/LD Gain为U2。
+- Sysbuild目录：`/home/crocodile/workspaces/bms-firmware/build/bms-c1-v0.4.2-status-ui-bq-voltage-diag1`。构建成功；布局为MCUboot `zephyr.bin` 32288 B @ `0x0`，App `zephyr.signed.bin` 511964 B @ `0x10000`。本轮未烧录、未提交。
+
+## 2026-08-30：BQ 电压诊断 diag2
+
+- diag1实机确认Cell1 direct为3738 mV、Cell2~6约4173~4180 mV、Stack 23690 mV，5组数据稳定；在CFGUPDATE=1读取的Gain/Offset全0不能代表运行时factory trim。
+- diag2替换diag1的全16节和5组采样。诊断插入默认Security解锁成功之后、`SET_CFGUPDATE`之前，先输出Battery Status并要求`SEC=1/CFGUPDATE=0`；状态不符时只记录错误并跳过诊断，不改变原流程返回值。
+- Calibration只读项：Cell1~6 Gain(I2)、PACK/TOS/LD Gain(U2)、ADC Gain(I2)、Vcell/Vdiv Offset(I2)。Raw ADC只读项：DASTATUS1/2的Cell1~6 Voltage Counts(I4)，以及READ_CAL1的PACK/TOS/LD ADC Counts(I2)与sample counter。
+- direct对照项为Cell1~6 mV和STACK/PACK/LD signed raw及`raw*10 mV`；诊断错误不并入启动错误码，不写入任何Data Memory。
+- Sysbuild目录：`/home/crocodile/workspaces/bms-firmware/build/bms-c1-v0.4.2-status-ui-bq-voltage-diag2`。构建成功；布局为MCUboot `zephyr.bin` 32288 B @ `0x0`，App `zephyr.signed.bin` 512380 B @ `0x10000`。本轮未烧录、未提交。
+
+## 2026-08-30：状态 LED 只读链路诊断
+
+- 新现象为 BMS 已进入 NORMAL 且 error flags=0，但红绿 LED 均不亮；本轮未修改 BQ、Security、fail-safe、FET、校准或硬件目录。
+- 静态链证据：`app/src/CMakeLists.txt` 无条件编译 `leds.c`；ELF 包含 `_k_thread_data_leds`、`_k_thread_obj_leds`、`_k_thread_stack_leds` 和 `leds_update_thread`，确认 `K_THREAD_DEFINE` 静态线程已进入镜像。是否实际运行仍需实机日志确认。
+- 最终生成 DTS：`led-red -> gpio0 pin 1 flags 0`，`led-green -> gpio0 pin 0 flags 0`；flags 0 对应 ACTIVE_HIGH。
+- `leds.c` 保留原状态判定，新增端口名/引脚/极性/ready、configure 返回值、set 返回值、BMS state/current/idle threshold/requested output 日志；正常周期日志限速为约2 s一次并在状态或请求变化时立即输出。
+- 每次启动且两个 GPIO ready/configure 均成功后执行一次：红亮绿灭、红灭绿亮、红绿全亮，每阶段700 ms，随后回到原 `leds_update()` 控制。该自检仅用于诊断，不作为最终永久行为。
+- Sysbuild目录：`/home/crocodile/workspaces/bms-firmware/build/bms-c1-v0.4.2-status-ui-led-diag1`。构建日志 warning=0、error=0；布局检查为 MCUboot `zephyr.bin` 32288 B @ `0x0`、App `zephyr.signed.bin` 513036 B @ `0x10000`。`git diff --check` 无空白错误，仅有 Windows Git 的 LF→CRLF 提示。本轮未烧录、未提交。
+
+## 2026-08-30：LED 线程栈 A/B 诊断
+
+- `led-diag1` 实机没有任何 LED 诊断日志，GPIO0/GPIO1 也无可见输出，而 BMS 主流程正常到 `DIS -> NORMAL`；当前假设为原 LED 线程 256 B 栈不足。
+- 仅修改 `app/src/leds.c`：线程栈由256 B临时提高到1024 B；`printk("LED THREAD ENTRY\\n")` 是线程函数内第一个可执行语句，位于`device_is_ready()`、LOG和GPIO操作之前。原三阶段700 ms自检完整保留。
+- ELF证据：`_k_thread_stack_leds`大小为`0x400`（1024 B），且包含`LED THREAD ENTRY`字符串。
+- Sysbuild目录：`/home/crocodile/workspaces/bms-firmware/build/bms-c1-v0.4.2-status-ui-led-stack-diag1`。构建warning=0、error=0；布局为MCUboot `zephyr.bin` 32288 B @ `0x0`、App `zephyr.signed.bin` 513052 B @ `0x10000`。`git diff --check`无空白错误，仅有LF→CRLF提示。本轮未烧录、未提交。
+
+## 2026-08-30：LED 静态线程延迟启动 A/B
+
+- `led-stack-diag1`实机在1024 B栈下仍无`LED THREAD ENTRY`和GPIO输出，基本排除256 B栈不足。
+- Zephyr 4.4证据：`CONFIG_GPIO_INIT_PRIORITY=40`；GPIO在POST_KERNEL级初始化；`kernel/init.c`在APPLICATION级初始化完成后调用`z_init_static_threads()`；`K_THREAD_DEFINE`文档明确delay单位为ms。因此零延迟静态线程通常不应早于GPIO设备初始化。
+- `CONFIG_MAIN_THREAD_PRIORITY=0`，LED优先级4；理论上主线程若长期不阻塞可使LED饥饿，但当前主循环配置500 ms周期并调用绝对时间`sleep`，故需实机调度证据而非直接断言。
+- 最小A/B仅把`K_THREAD_DEFINE(leds, 1024, ..., 4, 0, 0)`改为`K_THREAD_DEFINE(leds, 1024, ..., 4, 0, 2000)`；入口打印、ready/configure/set日志和三阶段自检不变。
+- Sysbuild目录：`/home/crocodile/workspaces/bms-firmware/build/bms-c1-v0.4.2-status-ui-led-delay-diag1`。warning=0、error=0；ELF包含线程data/object、1024 B栈、入口函数和入口字符串；布局为MCUboot `zephyr.bin` 32288 B @ `0x0`、App `zephyr.signed.bin` 513052 B @ `0x10000`。本轮未烧录、未提交。
+
+## 2026-08-30：LED 线程显式启动 A/B
+
+- 用户确认`led-delay-diag1`仍无LED入口日志和GPIO输出，且App烧录地址、大小与Hash校验明确成功。
+- `leds.c`将静态线程初始delay改为`SYS_FOREVER_MS`，阻止自动启动；栈保持1024 B，入口`printk`和三阶段自检不变。
+- `main.c`在`button_init()`之后输出`MAIN START LED THREAD`并显式调用`k_thread_start(leds)`。该位置位于已经成功的BMS启动之后、主测量循环之前。
+- Sysbuild目录：`/home/crocodile/workspaces/bms-firmware/build/bms-c1-v0.4.2-status-ui-led-explicit-start-diag1`。warning=0、error=0；ELF同时包含`MAIN START LED THREAD`和`LED THREAD ENTRY`，线程栈符号为`0x400`；布局为MCUboot `zephyr.bin` 32288 B @ `0x0`、App `zephyr.signed.bin` 513084 B @ `0x10000`。`git diff --check`无空白错误，仅有LF→CRLF提示。本轮未烧录、未提交。
+
+## 2026-08-30：LED 标准线程入口签名 A/B
+
+- 显式启动版实机确认`main()`打印`MAIN START LED THREAD`并执行`k_thread_start(leds)`，但LED入口标记未出现，问题已收敛到线程启动后的执行/调度链。
+- 原`void leds_update_thread()`经`K_THREAD_DEFINE`内部强转为`k_thread_entry_t`，调用不匹配属于C未定义行为；本轮仅改为`void leds_update_thread(void *p1, void *p2, void *p3)`，入口打印仍为第一个可执行语句，随后用`ARG_UNUSED`处理参数。
+- 1024 B栈、`SYS_FOREVER_MS`、main显式`k_thread_start`、GPIO日志和三阶段自检均不变。
+- Sysbuild目录：`/home/crocodile/workspaces/bms-firmware/build/bms-c1-v0.4.2-status-ui-led-entry-signature-diag1`。warning=0、error=0；ELF保留线程data/object、`0x400`栈和双标记；布局为MCUboot `zephyr.bin` 32288 B @ `0x0`、App `zephyr.signed.bin` 513084 B @ `0x10000`。本轮未烧录、未提交。
+
+## 2026-08-30：LED 线程状态与强制让出诊断
+
+- 当前配置已启用`CONFIG_THREAD_MONITOR=y`、`CONFIG_THREAD_NAME=y`、`CONFIG_THREAD_STACK_INFO=y`，无需新增Kconfig即可调用公开`k_thread_state_str()`。
+- Zephyr 4.4的`k_thread_start()`为`k_wakeup()`封装；main现按before start、after start、主动`k_sleep(20 ms)`、after main sleep顺序打印LED tid和状态。线程优先级仍为4，main优先级仍为0。
+- 预期判据：start前应为sleeping；start后若为queued说明wakeup成功；main休眠期间应出现LED入口，随后自检sleep可能使状态再次为sleeping；dead/aborting等状态则指向线程异常终止。
+- Sysbuild目录：`/home/crocodile/workspaces/bms-firmware/build/bms-c1-v0.4.2-status-ui-led-thread-state-diag1`。warning=0、error=0；ELF包含状态API、线程data/object、`0x400`栈及全部诊断字符串；布局为MCUboot `zephyr.bin` 32288 B @ `0x0`、App `zephyr.signed.bin` 513164 B @ `0x10000`。`git diff --check`无空白错误，仅有LF→CRLF提示。本轮未烧录、未提交。
+
+## 2026-08-30：LED 调度饥饿线程清单
+
+- 实机结果为LED tid `0x3fca7570`：start前sleeping，`k_thread_start()`后queued，main显式睡眠20 ms后仍queued；因此线程对象和wakeup正常，问题属于未获得CPU调度。
+- 当前`CONFIG_NUM_PREEMPT_PRIORITIES=15`，有效抢占优先级为0..14，LED优先级4合法；main优先级0，system workqueue为协作优先级-1。
+- `main.c`使用`k_thread_foreach_unlocked()`在start后和main休眠20 ms后各打印一次全部线程的name/tid/prio/state/current，不修改优先级。该API基于已有`CONFIG_THREAD_MONITOR/NAME`，未新增配置。
+- Sysbuild目录：`/home/crocodile/workspaces/bms-firmware/build/bms-c1-v0.4.2-status-ui-led-thread-dump-diag1`。warning=0、error=0；ELF包含线程遍历API、所有清单字符串、LED对象及`0x400`栈；布局为MCUboot `zephyr.bin` 32288 B @ `0x0`、App `zephyr.signed.bin` 513292 B @ `0x10000`。`git diff --check`无空白错误，仅有LF→CRLF提示。本轮未烧录、未提交。
+
+## 2026-08-30：ThingSet Live周期只读诊断
+
+- 实机线程清单：`thingset_sdk`优先级2在main休眠前后持续queued；LED优先级4、BT LW WQ优先级10、display/input/shell优先级14均queued，确认是系统性低优先级饥饿而非LED专属故障。
+- `Address discovery failed -114`来自CAN地址发现异步发送回调；`thingset_can`由queued转pending，不是持续ready源。持续ready源为SDK专用workqueue。
+- ThingSet SDK的`live_reporting_period`默认1000 ms但属于可写NVM项。CAN live handler执行后以绝对时间重新调度；代码没有拒绝0，若NVM值为0会立即自重投递并使优先级2 workqueue永久ready。当前只是高概率假设，尚无运行时值证据。
+- `main.c`在LED诊断前只读打印`live_reporting_enable`和`live_reporting_period`，不写变量、不保存NVM。
+- Sysbuild目录：`/home/crocodile/workspaces/bms-firmware/build/bms-c1-v0.4.2-status-ui-thingset-live-period-diag1`。warning=0、error=0；布局为MCUboot `zephyr.bin` 32288 B @ `0x0`、App `zephyr.signed.bin` 513324 B @ `0x10000`。本轮未烧录、未提交。
+
+## 2026-08-30：ThingSet报告负长度安全修复诊断
+
+- 实机输出`THINGSET LIVE: enable=1 period_ms=1000`，零周期假设被否定。
+- 当前Live subset包含45项，共享TX缓冲区1024 B。`thingset_report_path()`接口明确“成功返回长度、失败返回负ThingSet响应码”。Serial/Bluetooth/WebSocket原实现把`int len`直接传给`size_t len`发送函数；负数会转换为巨大无符号长度。Serial随后在优先级2 SDK workqueue内执行近乎无限的`uart_poll_out()`循环，可完整解释全局低优先级饥饿。
+- CAN路径已有`len <= 0`保护，Shell路径已有`len > 0`判断。独立WSL仓库`/home/crocodile/workspaces/bms-firmware/thingset-zephyr-sdk`当前detached HEAD `8b32f7d`，本地修改`src/serial.c`、`src/bluetooth.c`、`src/websocket.c`：非正长度先释放共享锁，负值记录错误并原样返回，不进入发送函数。
+- SDK和主固件`git diff --check`均通过。WebSocket当前未启用，Serial/Bluetooth保护字符串已进入最终ELF。
+- Sysbuild目录：`/home/crocodile/workspaces/bms-firmware/build/bms-c1-v0.4.2-status-ui-thingset-report-len-fix-diag1`。warning=0、error=0；布局为MCUboot `zephyr.bin` 32288 B @ `0x0`、App `zephyr.signed.bin` 513436 B @ `0x10000`。本轮未烧录，两个仓库均未提交。
+
+### 实机闭环
+
+- `THINGSET LIVE: enable=1 period_ms=1000`，排除零周期。
+- Serial与Bluetooth均稳定返回`-225`；该值等于`-THINGSET_ERR_RESPONSE_TOO_LARGE`（0xE1），证明45项文本Live报告超过1024 B共享TX缓冲区。
+- 加入负长度边界后，LED线程立即进入；GPIO1红灯/GPIO0绿灯均ready，configure与全部set返回0；三阶段自检完成，NORMAL/0 mA下请求RED=1、GREEN=1。
+- 线程快照由`thingset_sdk queued`、LED/display/input/shell queued恢复为各低优先级线程可运行/休眠，确认原根因是Serial发送接口将-225隐式转换为巨大`size_t`后近乎无限轮询UART。
+- 当前保护修复解决了调度安全问题，但Serial/Bluetooth Live报告仍因容量不足每秒丢弃并报错；容量/格式属于后续正式功能决策，不能以提高LED优先级掩盖。
+
+## 2026-08-31：耦合双色LED正式逻辑与诊断清理
+
+- 实机已证明LED线程、GPIO ready/configure/set本身正常；早先不运行的根因是ThingSet负报告长度转换为巨大`size_t`后造成低优先级线程饥饿。
+- 删除三阶段自检、入口打印、线程状态/全局清单、显式`k_thread_start()`和ThingSet周期打印；LED静态线程恢复delay=0自动启动，1024 B栈暂时保留。
+- GPIO1为红、GPIO0为绿，ACTIVE_HIGH；两路属于互斥耦合输入。切色函数总是先关闭另一颜色，再开启目标颜色，禁止软件请求`RED=1/GREEN=1`。
+- 状态表：fail-closed红常亮；其他有效错误红色200 ms亮/200 ms灭；NORMAL绿常亮；CHG/DIS绿色500 ms亮/500 ms灭；OFF每2 s绿亮100 ms；无故障SHUTDOWN熄灭。
+- `bq-voltage-diag2`按用户要求暂时保留。Sysbuild目录`/home/crocodile/workspaces/bms-firmware/build/bms-c1-v0.4.2-status-ui-led-coupled-final1`；warning/error=0；布局为MCUboot 32288 B@0x0、App 512652 B@0x10000。未烧录、未提交。
+
+## 2026-08-31：CFGUPDATE遗留恢复与ThingSet长度诊断
+
+- 实机发现ESP32复位后BQ仍为`SEC=1/CFGUPDATE=1`。源码确认`bq769x2_activate()`在`bq769x2_init_config()`失败时直接返回，未执行`EXIT_CFGUPDATE`；BQ持续由电池供电，因此该状态跨MCU复位保留。
+- 进入配置前现读取Battery Status；若发现遗留`CFGUPDATE=1`，先发送并确认`EXIT_CFGUPDATE`，等待250 ms完成一次电压刷新，再运行voltage diag2并重新进入配置。
+- 激活配置和常规配置均只在成功进入CFGUPDATE后写Data Memory；配置体失败时仍执行并检查`EXIT_CFGUPDATE`，不改变电压一致性容差或fail-safe。
+- v0.4.2临时将`CONFIG_THINGSET_SHARED_TX_BUF_SIZE`由1024提高到4096。SDK Serial/Bluetooth路径仅首次成功生成`mLive`时打印实际长度和缓冲区大小，不持续刷屏。
+- Sysbuild目录`/home/crocodile/workspaces/bms-firmware/build/bms-c1-v0.4.2-status-ui-cfgupdate-recovery-thingset-len-diag1`；warning/error=0；布局为MCUboot 32288 B@0x0、App 513116 B@0x10000。未烧录、未提交。
+
+## 2026-08-31：正式候选版日志与缓冲区收敛
+
+- 实机测得Serial与Bluetooth的`mLive`文本报告长度均为1210 B；v0.4.2共享TX缓冲区由诊断用4096 B收敛为2048 B，保留约838 B增长余量。一次性长度打印已删除，Serial/Bluetooth/WebSocket的`len <= 0`解锁、负错误返回保护仍保留。
+- 删除voltage-diag2的Calibration、DASTATUS Raw ADC和READ_CAL1输出；正式启动只打印一条`Voltage:`，汇总Cell1~Cell6与STACK/PACK/LD。普通BQ子命令写入日志已删除，Security解锁、遗留CFGUPDATE恢复、fail-closed及启动失败错误未删除。
+- ThingSet CAN地址claim和discovery失败各使用独立30秒限频器，避免未连接CAN时持续刷屏，同时不隐藏首次及周期性故障证据。
+- 主固件与独立ThingSet SDK仓库的`git diff --check`均通过。正式Sysbuild目录：`/home/crocodile/workspaces/bms-firmware/build/bms-c1-v0.4.2-status-ui-formal-rc1`；构建warning=0、error=0；布局检查为MCUboot `zephyr.bin` 32288 B@`0x0`、App `zephyr.signed.bin` 512204 B@`0x10000`。
+- 本轮未烧录、未提交。ThingSet SDK当前仍是detached HEAD上的本地修改；正式推送前必须把SDK修复提交到可追踪分支并更新固件manifest引用，否则仅提交固件仓库不会携带这些改动。
+
+## 2026-08-31：长按关机停留soft shutdown初步诊断
+
+- 无USB供电实测：长按3秒后LED熄灭，10秒后执行`BQ769x2 mode OFF: sending SHUTDOWN subcommand`，但BQ REG18持续1.8 V，ESP32未断电。
+- 当前BQ始终保持FULLACCESS，TRM SLUUBY2B第68页规定FULLACCESS下`0x0010 SHUTDOWN()`发送一次即可；驱动当前确实发送一次，因此不能把“两次命令”当作默认修复。
+- TRM第69至70页规定：若LD高于`VWAKEONLD`或TS2低于`VWAKEONTS2`，器件停留soft shutdown；FET/测量/通信关闭但不会进入最低功耗SHUTDOWN。BQ76952数据手册给出`VWAKEONLD=0.8/1.45/2.25 V(min/typ/max)`。
+- 启动日志显示`LD=24.46 V`。KiCad只读追踪确认U4.41(LD)经R30=10 kΩ连接PACK+，U4.22(TS2)经R54=5.1 kΩ连接按钮WAKE网络。当前首要实测是关机后的LD、PACK+和TS2电压。
+- 软件另有可观测性缺陷：`main()`调用`bms_ic_set_mode(...OFF)`后忽略返回值，无法区分I2C写失败与命令接受后受LD/TS2阻塞；尚未修改控制逻辑或建立调试分支。
+
+### LD/TS2复测与shutdown-diag1
+
+- 无USB、长按关机并释放按钮后实测LD约0.40 V、TS2约3.26 V。LD低于数据手册`VWAKEONLD`最小0.8 V，TS2高于`VWAKEONTS2`最大1.1 V，已排除这两个外部电平继续阻塞完整SHUTDOWN的直接解释。
+- 新建`debug/bms-c1-v0.4.2-hw-bringup`。`BMS_IC_MODE_OFF`发送命令前只读Battery Status、FET Status、PACK、LD、Shutdown FET Off Delay和Shutdown Command Delay；随后打印`0x0010`写入返回值，并在2 ms后只探测一次Battery Status。仍只发送一次SHUTDOWN，不改Security、CFGUPDATE、FET控制或fail-safe。
+- `main()`现检查并记录`bms_ic_set_mode(...OFF)`返回值，解决原先静默丢弃写入错误的问题。
+- Sysbuild目录：`/home/crocodile/workspaces/bms-firmware/build/bms-c1-v0.4.2-status-ui-shutdown-diag1`；warning/error=0；布局MCUboot `zephyr.bin` 32288 B@`0x0`、App `zephyr.signed.bin` 512652 B@`0x10000`。未烧录、未提交。
+
+### 实机关机日志闭环
+
+- 关机前日志：Battery Status `raw=0x0300`、`SEC=3`、`CFGUPDATE=0`、`SD_CMD=0`；FET Status可读，PACK约770 mV、LD约760 mV。结合TS2约3.26 V，外部关机电平条件满足。
+- 单次`0x0010`写返回0，但2 ms后Battery Status仍可读且`SD_CMD=0`，证明I2C写成功不等于SEALED关机序列已启动。
+- TRM规定SEALED必须在4秒内连续发送两次`0x0010`，UNSEALED/FULLACCESS只需一次。当前驱动固定发送一次，因此在运行时重新SEALED后必然无法关机。
+- Security:Settings:Security Settings[SEAL]会在复位或退出CONFIG_UPDATE/DEEPSLEEP时进入SEALED，解释了启动配置前`SEC=1`、配置完成后关机时`SEC=3`的迁移。关机时读取`0x9252/0x9253`失败是SEALED禁止Data Memory直接读取的预期结果。
+- 由该日志得到的修复要求是按关机时实时SEC决定命令次数；SEALED两次命令必须连续，中间不得插入状态、延时配置或其他BQ命令。此阶段尚未实施，随后由`shutdown-diag2`完成。
+
+### shutdown-diag2：SEC感知关机修复
+
+- 将SEC状态常量集中到`bq769x2_registers.h`，Security解锁和关机路径共享同一组`FULLACCESS=1/UNSEALED=2/SEALED=3`定义。
+- 关机先读取Battery Status；SEALED选择2次SHUTDOWN，UNSEALED/FULLACCESS选择1次，非法SEC或状态读取失败时明确返回错误。SEALED第一次写入成功后仅等待500 µs，再立即执行第二次写入；中间没有日志、状态读取或Data Memory访问。
+- 两次写入完成后统一打印结果；2 ms后若Battery Status仍可读则要求`SD_CMD=1`，仍为0时返回`-EIO`；若I2C已不可用则按BQ已进入关机/soft-shutdown序列记录，不进行自动重试。
+- 删除关机时对`0x9252/0x9253`的读取，因为退出CFGUPDATE后Security Settings[SEAL]使芯片SEALED，此时Data Memory直接读取必然失败。FET/PACK/LD只读快照和`main()`返回值检查保留。
+- Sysbuild目录：`/home/crocodile/workspaces/bms-firmware/build/bms-c1-v0.4.2-status-ui-shutdown-diag2`；warning/error=0；布局MCUboot `zephyr.bin` 32288 B@`0x0`、App `zephyr.signed.bin` 512844 B@`0x10000`。未烧录、未提交。
+
+### shutdown-diag2实机通过与冷唤醒新问题
+
+- 实机关机日志为`SEC=3 commands=2`、两次写入结果均为0，2 ms后Battery Status为`raw=0x2300/SD_CMD=1`，随后原生USB端口随设备掉电消失；用户确认关机和按钮重新开机均恢复，SEALED双命令修复通过。
+- 冷唤醒后出现红灯先闪后常亮；再按ESP32复位键后绿灯先闪后常亮。红灯常亮对应`last_fault_errno<0`的fail-closed，说明首次冷唤醒的`bms_startup()`失败，而BQ稳定后仅复位ESP即可成功。
+- 当前激活重试仅覆盖DEVICE_NUMBER读取（3次、间隔10秒），后续detect_cells/电压一致性与配置阶段没有等价的冷启动ready重试。尚无首次冷唤醒串口日志，不能在I2C未就绪、ADC未刷新或配置失败之间作最终判断。
+- 原生USB终端若通过DTR/RTS触发`USB_UART_CHIP_RESET`会改变被测启动过程；下一步应在设备关机时预先运行不操纵调制解调器控制线的端口等待/读取命令，再按键冷唤醒并保存日志。
+- 首次尝试使用`picocom --noinit --noreset`时，未初始化的终端处理使Zephyr Shell ANSI控制序列被回送为输入，产生大量`command not found`，不适合作为冷启动捕获方式。改为保留picocom默认初始化、仅使用`--noreset`，同时省略`--lower-dtr/--raise-dtr`。
+- 冷唤醒红灯状态下执行带`--lower-dtr`的picocom后立即转为绿色，证明该选项触发ESP复位并使已经稳定的BQ启动成功；该日志只能证明复位后正常，不能代表首次冷唤醒。
+
+### cold-start-delay-diag1
+
+- 采用最小A/B：仅在v0.4.2进入`bms_startup()`前固定等待5秒，并在等待后打印`Cold-start A/B: 5000 ms guard complete; starting BMS IC`。该版本既让原生USB主机有时间打开端口，也让BQ从SHUTDOWN完成冷唤醒。
+- 固定延时不改变I2C、Security、CFGUPDATE、FET、fail-safe或后续重试；它只用于判断启动失败是否对冷唤醒时间敏感。若A/B通过，正式修复仍需换成有边界的可观测ready/retry，而不是永久保留5秒睡眠。
+- Sysbuild目录：`/home/crocodile/workspaces/bms-firmware/build/bms-c1-v0.4.2-status-ui-cold-start-delay-diag1`；warning/error=0；布局MCUboot `zephyr.bin` 32288 B@`0x0`、App `zephyr.signed.bin` 512908 B@`0x10000`。ELF确认guard字符串存在；未烧录、未提交。
+
+### startup-replay-diag1
+
+- 5秒固定延时实机仍由绿色频闪转为红色频闪，不能证明是单纯BQ启动不足5秒；该临时guard已删除。
+- usbipd必须在设备枚举后手工attach，无法可靠接收原生USB上电瞬间日志。诊断不跨复位保存，改为在`bms_startup()`返回后将activate/configure/overall结果、BMS状态、锁存错误、原始fault errno及shutdown errno暂存在本次运行RAM。
+- 独立低优先级线程在快照完成后15、30、60秒使用`printk()`重放同一条结构化记录；即使启动失败导致`main()`返回，该线程仍可运行，方便attach后抓取。诊断只观察现有结果，不发起额外BQ访问。
+- `bms_startup()`使用`-EINPROGRESS`标记未到达的configure阶段，因此activate失败可与configure失败直接区分；现有fail-closed及返回路径不变。
+- Sysbuild目录：`/home/crocodile/workspaces/bms-firmware/build/bms-c1-v0.4.2-status-ui-startup-replay-diag1`；warning/error=0；布局MCUboot `zephyr.bin` 32288 B@`0x0`、App `zephyr.signed.bin` 513036 B@`0x10000`。ELF确认重放字符串存在；未烧录、未提交。
+- 实机冷唤醒重放在30秒和60秒均为`activate=0 configure=0 overall=0 state=0 flags=0 fault=0 shutdown=0`。这证明BQ激活、配置和启动期fail-closed均成功；`state=0`是`bms_startup()`结束瞬间的OFF快照，不是重放时刻的实时状态。
+- 实物随后由绿色频闪转为红色频闪。按当前灯效，OFF无错误时为低占空比绿色脉冲，红色频闪对应后续`bms_effective_error_flags()`非零；下一步应重放实时状态/错误字段，不能继续归因于BQ尚未启动。
+
+### startup-live-replay-diag2
+
+- 保留diag1启动快照，并在每个15/30/60秒重放点增加实时RAM只读快照：BMS state、`ic_data.error_flags`、`latched_error_flags`、effective flags、last fault/shutdown errno、连续采集失败数及完整快照标记。
+- 实时重放不调用BQ驱动、不发起I2C事务、不改变错误标志或状态机，专门区分IC实时保护错误、软件锁存错误和连续采集失败。
+- Sysbuild目录：`/home/crocodile/workspaces/bms-firmware/build/bms-c1-v0.4.2-status-ui-startup-live-replay-diag2`；warning/error=0；布局MCUboot `zephyr.bin` 32288 B@`0x0`、App `zephyr.signed.bin` 513180 B@`0x10000`。ELF确认`STARTUP DIAG REPLAY`和`STARTUP DIAG LIVE`字符串均存在；未烧录、未提交。
+- 实机15/30/60秒实时值稳定为`state=0 ic_flags=0 latched=0x00008000 effective=0x00008000 fault=0 shutdown=0 acquisition_failures=0 snapshot=1`。`0x00008000`为`BMS_ERR_TEMP_SENSOR_FAILURE`；BQ无实时保护错误、完整采集持续成功，红灯来自软件板载温度有效性锁存。
+- 该位仅在一次fresh完整采集中MOSFET或分流器温度不处于−40～125°C时置位，且不会自动清除。v0.4.2的MOSFET温度来自DCHG、分流器温度来自DFETOFF；需记录首次与后续温度值，验证是否为退出CFGUPDATE后首帧温度ADC尚未稳定。
+
+### temperature-first-sample-diag3
+
+- 在主循环第一次`BMS_IC_DATA_ALL`成功后、调用`bms_process_measurement_cycle()`进行温度有效性判断前，将MOSFET(DCHG)、分流器(DFETOFF)温度和IC错误标志缓存到本次运行RAM。
+- 15/30/60秒重放同时打印首次温度快照和当前温度，单位为m°C；非有限浮点值使用`INT32_MIN`表示。该诊断复用正常采集结果，不新增I2C事务、不清除`0x8000`锁存。
+- Sysbuild目录：`/home/crocodile/workspaces/bms-firmware/build/bms-c1-v0.4.2-status-ui-temperature-first-sample-diag3`；warning/error=0；布局MCUboot `zephyr.bin` 32288 B@`0x0`、App `zephyr.signed.bin` 513308 B@`0x10000`。ELF确认FIRST/LIVE温度字符串存在；未烧录、未提交。
+- 实机首次完整采集为`mosfet_mC=-273150 shunt_mC=-273150 ic_flags=0`，15/30秒实时温度稳定为`27150/27750 m°C`。两路首帧均为BQ温度寄存器原始值0，后续硬件和通道读数正常。
+- 当前`bms_temperature_update()`在任一fresh样本越过−40～125°C时立即永久置位`BMS_ERR_TEMP_SENSOR_FAILURE`；因此首帧未就绪值触发`0x8000`，后续正常温度不会自动清除，状态持续OFF。正式修复必须在温度资格确认前保持OFF，并对持续无效设置有界失败，不能简单忽略首帧或放宽温度范围。
+
+### board-temp-qualification-rc1
+
+- 新增板载温度启动资格状态：第一次有效MOSFET/分流器温度出现前，完整采集仍可用于数据刷新，但`bms_process_measurement_cycle()`返回`-EAGAIN`且不执行状态机，因此FET保持OFF。
+- 第一次fresh无效温度启动5秒单调时间窗口；窗口内出现有效样本即资格通过，持续5秒无效才锁存`BMS_ERR_TEMP_SENSOR_FAILURE`。资格通过后，运行期任何fresh无效板载温度仍沿用立即锁存策略。
+- 删除启动REPLAY/LIVE和首帧温度诊断线程/快照。正式ELF不含`STARTUP DIAG`或`STARTUP TEMP`字符串，仅保留“等待、资格通过、资格超时”三条有界日志。
+- BQ模拟器补齐默认`0x0414/0x3672` UNSEAL和`0xFFFF/0xFFFF` FULLACCESS状态迁移，并在每个测试初始化时恢复SEALED，使测试环境与实机Security协议一致；生产Security代码未修改。
+- 定向BMS测试92/92通过；完整native_sim回归6/6 configurations、165/165 cases通过且无warning。
+- Sysbuild目录：`/home/crocodile/workspaces/bms-firmware/build/bms-c1-v0.4.2-status-ui-board-temp-qualification-rc1`；warning/error=0；布局MCUboot `zephyr.bin` 32288 B@`0x0`、App `zephyr.signed.bin` 513004 B@`0x10000`。未烧录、未提交。
+- 实机冷关机再按键唤醒验证通过：启动行为与资格确认设计一致，BMS最终进入NORMAL且绿灯保持常亮，未再出现`0x00008000/BMS_ERR_TEMP_SENSOR_FAILURE`锁存。冷启动首帧温度问题完成闭环。
+
+### formal-cleanup-final
+
+- ThingSet SDK 的Serial/Bluetooth/WebSocket非正报告长度保护和CAN错误30秒限频已提交到`QQgdiw/thingset-zephyr-sdk`，提交`c75f513d7efc89004931c79333444a57b3501b58`；固件`west.yml`固定到该提交。
+- 删除临时启动重放、温度首帧、LED线程/自检、报告长度和SHUTDOWN正常路径诊断；保留Security/CFGUPDATE、fail-closed、启动失败和SHUTDOWN协议错误日志。
+- 完整native_sim回归6/6 configurations、165/165 cases通过且无warning。
+- 最终Sysbuild目录：`/home/crocodile/workspaces/bms-firmware/build/bms-c1-v0.4.2-status-ui-formal-final`；构建warning/error=0；布局MCUboot `zephyr.bin` 32288 B@`0x0`、App `zephyr.signed.bin` 512588 B@`0x10000`。

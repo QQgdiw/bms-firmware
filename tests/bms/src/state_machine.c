@@ -25,6 +25,8 @@ static const struct emul *bms_ic_emul = EMUL_DT_GET(DT_ALIAS(bms_ic));
 
 void init_conf()
 {
+    bq769x2_emul_reset_security(bms_ic_emul);
+
     bms.ic_conf.cell_ov_limit = 3.65;
     bms.ic_conf.cell_ov_delay_ms = 2000;
 
@@ -674,6 +676,9 @@ ZTEST(state_machine, test_rejected_clear_restarts_recovery_after_conditions_retu
 ZTEST(state_machine, test_board_ntc_invalid_is_fatal)
 {
     init_conf();
+    bms_temperature_update(&bms, true, 500U);
+    zassert_true(bms.board_temperatures_qualified);
+
     bms.ic_data.mosfet_temp = NAN;
 
     bms_temperature_update(&bms, true, 1000U);
@@ -681,6 +686,44 @@ ZTEST(state_machine, test_board_ntc_invalid_is_fatal)
     zassert_true(bms_effective_error_flags(&bms) & BMS_ERR_TEMP_SENSOR_FAILURE);
     zassert_false(bms_chg_allowed(&bms));
     zassert_false(bms_dis_allowed(&bms));
+}
+
+ZTEST(state_machine, test_startup_board_ntc_waits_for_first_valid_sample)
+{
+    init_conf();
+    bms.full = true;
+    bms.ic_data.mosfet_temp = -273.15F;
+    bms.ic_data.shunt_temp = -273.15F;
+
+    zassert_equal(-EAGAIN, bms_process_measurement_cycle(&bms, 0, 1000U));
+    zassert_equal(BMS_STATE_OFF, bms.state);
+    zassert_false(bms.board_temperatures_qualified);
+    zassert_true(bms.board_temperature_qualification_tracking);
+    zassert_false(bms.latched_error_flags & BMS_ERR_TEMP_SENSOR_FAILURE);
+
+    bms.ic_data.mosfet_temp = 25.0F;
+    bms.ic_data.shunt_temp = 26.0F;
+    zassert_ok(bms_process_measurement_cycle(&bms, 0, 1500U));
+    zassert_true(bms.board_temperatures_qualified);
+    zassert_false(bms.board_temperature_qualification_tracking);
+    zassert_equal(BMS_STATE_DIS, bms.state);
+    zassert_false(bms.latched_error_flags & BMS_ERR_TEMP_SENSOR_FAILURE);
+}
+
+ZTEST(state_machine, test_startup_board_ntc_timeout_latches_failure)
+{
+    init_conf();
+    bms.ic_data.mosfet_temp = -273.15F;
+    bms.ic_data.shunt_temp = -273.15F;
+
+    zassert_equal(-EAGAIN, bms_process_measurement_cycle(&bms, 0, 1000U));
+    zassert_equal(-EAGAIN, bms_process_measurement_cycle(&bms, 0, 5999U));
+    zassert_false(bms.latched_error_flags & BMS_ERR_TEMP_SENSOR_FAILURE);
+
+    zassert_equal(-EAGAIN, bms_process_measurement_cycle(&bms, 0, 6000U));
+    zassert_equal(BMS_STATE_OFF, bms.state);
+    zassert_false(bms.board_temperatures_qualified);
+    zassert_true(bms.latched_error_flags & BMS_ERR_TEMP_SENSOR_FAILURE);
 }
 
 ZTEST(state_machine, test_external_ntc_overtemp_is_warning_only)

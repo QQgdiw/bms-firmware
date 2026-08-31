@@ -8,6 +8,8 @@ manifest:
       url-base: https://github.com/LibreSolar
     - name: thingset
       url-base: https://github.com/ThingSet
+    - name: qqgdiw
+      url-base: https://github.com/QQgdiw
     - name: throwtheswitch
       url-base: https://github.com/ThrowTheSwitch
   projects:
@@ -26,8 +28,8 @@ manifest:
           - tinycrypt
           - zcbor
     - name: thingset-zephyr-sdk
-      remote: thingset
-      revision: 8b32f7db1898dc51daa1834b3f8058de6a67166f
+      remote: qqgdiw
+      revision: c75f513d7efc89004931c79333444a57b3501b58
       path: thingset-zephyr-sdk
       import:
         name-allowlist:

@@ -34,6 +34,8 @@ void bq769x2_emul_fail_data_mem_reads(const struct emul *target, uint16_t addres
 uint32_t bq769x2_emul_get_data_mem_read_attempts(const struct emul *target,
                                                  uint16_t address);
 
+void bq769x2_emul_reset_security(const struct emul *target);
+
 #ifdef __cplusplus
 }
 #endif

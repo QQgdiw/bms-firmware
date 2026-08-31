@@ -160,6 +160,12 @@ struct bms_context
     int32_t last_fault_errno;
     /** Result of the most recent checked power-path shutdown command. */
     int32_t last_shutdown_errno;
+    /** Board temperature channels have produced at least one valid complete sample. */
+    bool board_temperatures_qualified;
+    /** Startup board-temperature qualification timer is active. */
+    bool board_temperature_qualification_tracking;
+    /** Monotonic start time of startup board-temperature qualification. */
+    uint32_t board_temperature_qualification_start_ms;
     /** At least one complete BMS_IC_DATA_ALL snapshot has been accepted. */
     bool has_complete_snapshot;
     /** SOC has been initialized from the first complete snapshot. */

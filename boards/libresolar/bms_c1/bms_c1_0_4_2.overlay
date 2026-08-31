@@ -87,6 +87,8 @@
 };
 
 &bq76952 {
+	/* This revision is a 6S board: VC0..VC5 are populated; VC6 is pack positive. */
+	used-cell-channels = <0x003F>;
 	parallel-fets;
 	auto-pdsg;
 	/* Optional external 10k/B3435 NTCs: measure only, no BQ hardware protection. */

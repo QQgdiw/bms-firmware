@@ -85,9 +85,12 @@ int main(void)
             /*
              * Wait another 10s for the user to release the button again before actually turning off
              * the BMS IC (otherwise it will immediately restart).
-             */
+            */
             k_sleep(K_MSEC(10000));
-            bms_ic_set_mode(bms.ic_dev, BMS_IC_MODE_OFF);
+            err = bms_ic_set_mode(bms.ic_dev, BMS_IC_MODE_OFF);
+            if (err < 0) {
+                LOG_ERR("Failed to enter BMS IC shutdown mode: %d", err);
+            }
         }
 
         t_start += CONFIG_BMS_IC_POLLING_INTERVAL_MS;

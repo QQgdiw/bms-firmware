@@ -27,6 +27,8 @@
 
 LOG_MODULE_REGISTER(bms_ic_bq769x2, CONFIG_BMS_IC_LOG_LEVEL);
 
+#define BQ769X2_SHUTDOWN_REPEAT_DELAY_US 500
+
 static int bq769x2_write_bytes_i2c(const struct device *dev, const uint8_t reg_addr,
                                    const uint8_t *data, const size_t num_bytes)
 {
@@ -665,6 +667,7 @@ static int bms_ic_bq769x2_configure(const struct device *dev, struct bms_ic_conf
     const struct bms_ic_bq769x2_config *config = dev->config;
     uint32_t actual_flags = 0;
     int err = 0;
+    int exit_err;
 
     if ((flags & BMS_IC_CONF_VOLTAGE_REGS) && config->parallel_fets) {
         if (!isfinite(ic_conf->pchg_start_voltage) ||
@@ -684,7 +687,10 @@ static int bms_ic_bq769x2_configure(const struct device *dev, struct bms_ic_conf
         return -EINVAL;
     }
 
-    err |= bq769x2_config_update_mode(dev, true);
+    err = bq769x2_config_update_mode(dev, true);
+    if (err != 0) {
+        return -EIO;
+    }
 
     if (flags & BMS_IC_CONF_VOLTAGE_LIMITS) {
         err |= bq769x2_configure_cell_ovp(dev, ic_conf);
@@ -729,9 +735,10 @@ static int bms_ic_bq769x2_configure(const struct device *dev, struct bms_ic_conf
         actual_flags |= BMS_IC_CONF_VOLTAGE_REGS;
     }
 
-    err |= bq769x2_config_update_mode(dev, false);
+    exit_err = bq769x2_config_update_mode(dev, false);
 
-    if (err != 0) {
+    if (err != 0 || exit_err != 0) {
+        LOG_ERR("BQ configuration failed: config=%d EXIT_CFGUPDATE=%d", err, exit_err);
         return -EIO;
     }
 
@@ -1052,8 +1059,12 @@ static int bms_ic_bq769x2_balance(const struct device *dev, uint32_t cells)
 
 static int bq769x2_activate(const struct device *dev)
 {
+    struct bms_ic_bq769x2_data *data = dev->data;
     uint16_t device_number;
     int err;
+    int exit_err;
+
+    data->voltage_summary_logged = false;
 
     /*
      * ESP32-C3 boards may see transient I2C glitches after MCU reset. Keep the existing wake
@@ -1077,28 +1088,88 @@ static int bq769x2_activate(const struct device *dev)
         return err;
     }
 
-    err = 0;
-    err |= bq769x2_config_update_mode(dev, true);
-
-    err |= bq769x2_init_config(dev);
+    err = bq769x2_config_update_mode(dev, true);
     if (err != 0) {
         return -EIO;
     }
 
-    err |= bq769x2_config_update_mode(dev, false);
+    err = bq769x2_init_config(dev);
+    exit_err = bq769x2_config_update_mode(dev, false);
+    if (err != 0 || exit_err != 0) {
+        LOG_ERR("BQ activation configuration failed: config=%d EXIT_CFGUPDATE=%d", err,
+                exit_err);
+        return -EIO;
+    }
 
     LOG_INF("Activated BMS IC 0x%x", device_number);
 
-    return err == 0 ? 0 : -EIO;
+    return 0;
+}
+
+static int bq769x2_shutdown(const struct device *dev)
+{
+    union bq769x2_reg_bat_status status = { .u16 = 0 };
+    int status_err;
+    int first_err;
+    int second_err = 0;
+    uint8_t command_count;
+
+    status_err = bq769x2_direct_read_u2(dev, BQ769X2_CMD_BATTERY_STATUS, &status.u16);
+    if (status_err != 0) {
+        LOG_ERR("BQ shutdown aborted: Battery Status read failed: %d", status_err);
+        return status_err;
+    }
+
+    switch (status.SEC) {
+        case BQ769X2_SECURITY_STATE_SEALED:
+            command_count = 2;
+            break;
+        case BQ769X2_SECURITY_STATE_UNSEALED:
+        case BQ769X2_SECURITY_STATE_FULL_ACCESS:
+            command_count = 1;
+            break;
+        default:
+            LOG_ERR("BQ shutdown aborted: invalid security state SEC=%u raw=0x%04X", status.SEC,
+                    status.u16);
+            return -EACCES;
+    }
+
+    first_err = bq769x2_subcmd_cmd_only(dev, BQ769X2_SUBCMD_SHUTDOWN);
+    if (first_err != 0) {
+        LOG_ERR("BQ SHUTDOWN write 1/%u failed: %d", command_count, first_err);
+        return first_err;
+    }
+
+    if (command_count == 2U) {
+        k_usleep(BQ769X2_SHUTDOWN_REPEAT_DELAY_US);
+        second_err = bq769x2_subcmd_cmd_only(dev, BQ769X2_SUBCMD_SHUTDOWN);
+        if (second_err != 0) {
+            LOG_ERR("BQ SHUTDOWN write 2/2 failed: %d", second_err);
+            return second_err;
+        }
+    }
+
+    k_msleep(2);
+    status.u16 = 0;
+    status_err = bq769x2_direct_read_u2(dev, BQ769X2_CMD_BATTERY_STATUS, &status.u16);
+    if (status_err == 0) {
+        if (status.SD_CMD == 0U) {
+            LOG_ERR("BQ SHUTDOWN sequence was not accepted");
+            return -EIO;
+        }
+    }
+
+    return 0;
 }
 
 static int bms_ic_bq769x2_set_mode(const struct device *dev, enum bms_ic_mode mode)
 {
     switch (mode) {
         case BMS_IC_MODE_ACTIVE:
+            LOG_INF("BQ769x2 mode ACTIVE");
             return bq769x2_activate(dev);
         case BMS_IC_MODE_OFF:
-            return bq769x2_subcmd_cmd_only(dev, BQ769X2_SUBCMD_SHUTDOWN);
+            return bq769x2_shutdown(dev);
         default:
             return -ENOTSUP;
     }

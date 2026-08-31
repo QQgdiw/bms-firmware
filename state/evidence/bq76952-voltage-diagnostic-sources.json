@@ -1,0 +1,35 @@
+{
+  "component": "BQ76952",
+  "document": "BQ76952 Technical Reference Manual SLUUBY2B",
+  "official_url": "https://www.ti.com/lit/ug/sluuby2b/sluuby2b.pdf",
+  "retrieved_on": "2026-08-30",
+  "local_file": "E:/hardware/bms-firmware/datasheets/BQ76952-TRM-SLUUBY2B.pdf",
+  "file_size_bytes": 3087124,
+  "sha256": "89D061FA414C36E3082F6F2DA091E0739661D51E4CAA181C09EC5FEB79E41BEE",
+  "evidence": [
+    {
+      "pages": [82, 92],
+      "fact": "Cell Voltage direct commands 0x14..0x32 and Stack/PACK/LD commands 0x34/0x36/0x38 have 50 us command timing; Stack/PACK/LD are signed I2 values in userV units. The existing driver converts userV to mV with a factor of 10."
+    },
+    {
+      "pages": [123, 197, 198],
+      "fact": "Cell1..Cell16 Gain at 0x9180..0x919E are signed I2 values; zero selects factory calibration."
+    },
+    {
+      "pages": [127, 198],
+      "fact": "PACK Gain 0x91A0, TOS Gain 0x91A2, and LD Gain 0x91A4 are unsigned U2; ADC Gain 0x91A6 is signed I2."
+    },
+    {
+      "pages": [128, 198],
+      "fact": "Vcell Offset 0x91B0 and Vdiv Offset 0x91B2 are signed I2; Vcell Offset unit is mV and Vdiv Offset unit is userV."
+    },
+    {
+      "pages": [111, 112],
+      "fact": "DASTATUS1 0x0071 returns Cell1..Cell4 voltage ADC counts as signed I4 at offsets 0, 8, 16, and 24. DASTATUS2 0x0072 returns Cell5 and Cell6 voltage ADC counts as signed I4 at offsets 0 and 8."
+    },
+    {
+      "pages": [117],
+      "fact": "READ_CAL1 0xF081 is readable in UNSEALED or FULLACCESS mode and returns an I2 sample counter at offset 0 plus signed I2 PACK, top-of-stack, and LD ADC counts at offsets 6, 8, and 10."
+    }
+  ]
+}

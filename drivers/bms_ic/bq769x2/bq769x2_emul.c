@@ -38,6 +38,7 @@ struct bq769x0_emul_data
     uint32_t fail_read_count;
     uint16_t tracked_read_address;
     uint32_t tracked_read_attempts;
+    uint8_t security_key_step;
 };
 
 struct bq769x0_emul_cfg
@@ -113,6 +114,56 @@ uint32_t bq769x2_emul_get_data_mem_read_attempts(const struct emul *target,
     return em_data->tracked_read_address == address ? em_data->tracked_read_attempts : 0U;
 }
 
+static void bq769x0_emul_set_security_state(struct bq769x0_emul_data *em_data,
+                                            uint8_t security_state)
+{
+    uint8_t *status_high = &em_data->direct_mem[BQ769X2_CMD_BATTERY_STATUS + 1U];
+
+    *status_high = (*status_high & ~0x03U) | (security_state & 0x03U);
+}
+
+void bq769x2_emul_reset_security(const struct emul *target)
+{
+    struct bq769x0_emul_data *em_data = target->data;
+
+    em_data->security_key_step = 0U;
+    em_data->direct_mem[BQ769X2_CMD_BATTERY_STATUS] = 0U;
+    bq769x0_emul_set_security_state(em_data, BQ769X2_SECURITY_STATE_SEALED);
+}
+
+static void bq769x0_emul_process_security_key(struct bq769x0_emul_data *em_data,
+                                              uint16_t key)
+{
+    switch (em_data->security_key_step) {
+        case 0U:
+            em_data->security_key_step = key == 0x0414U ? 1U : 0U;
+            break;
+        case 1U:
+            if (key == 0x3672U) {
+                bq769x0_emul_set_security_state(em_data,
+                                                BQ769X2_SECURITY_STATE_UNSEALED);
+                em_data->security_key_step = 2U;
+            }
+            else {
+                em_data->security_key_step = 0U;
+            }
+            break;
+        case 2U:
+            em_data->security_key_step = key == 0xFFFFU ? 3U : 0U;
+            break;
+        case 3U:
+            if (key == 0xFFFFU) {
+                bq769x0_emul_set_security_state(
+                    em_data, BQ769X2_SECURITY_STATE_FULL_ACCESS);
+            }
+            em_data->security_key_step = 0U;
+            break;
+        default:
+            em_data->security_key_step = 0U;
+            break;
+    }
+}
+
 /*
  * This function emulates the actual behavior of the chip for some subcmds, if required for the unit
  * tests.
@@ -146,7 +197,14 @@ static int bq769x0_emul_write_bytes(const struct emul *em, const uint8_t reg_add
 
     memcpy(&em_data->direct_mem[reg_addr], data, num_bytes);
 
-    if (reg_addr == BQ769X2_SUBCMD_DATA_CHECKSUM || reg_addr == BQ769X2_SUBCMD_DATA_LENGTH) {
+    if (reg_addr == BQ769X2_CMD_SUBCMD_UPPER && num_bytes == 1U) {
+        uint16_t key = (em_data->direct_mem[BQ769X2_CMD_SUBCMD_UPPER] << 8)
+                       | em_data->direct_mem[BQ769X2_CMD_SUBCMD_LOWER];
+
+        bq769x0_emul_process_security_key(em_data, key);
+    }
+    else if (reg_addr == BQ769X2_SUBCMD_DATA_CHECKSUM
+             || reg_addr == BQ769X2_SUBCMD_DATA_LENGTH) {
         /* writing to BQ769X2_SUBCMD_DATA_LENGTH starts execution of a subcommand */
 
         uint16_t data_addr = (em_data->direct_mem[BQ769X2_CMD_SUBCMD_UPPER] << 8)
@@ -178,6 +236,11 @@ static int bq769x0_emul_write_bytes(const struct emul *em, const uint8_t reg_add
 
         uint16_t data_addr = (em_data->direct_mem[BQ769X2_CMD_SUBCMD_UPPER] << 8)
                              + em_data->direct_mem[BQ769X2_CMD_SUBCMD_LOWER];
+
+        if (data_addr == 0x0414U || em_data->security_key_step != 0U) {
+            bq769x0_emul_process_security_key(em_data, data_addr);
+            return 0;
+        }
 
         if (data_addr >= sizeof(em_data->data_mem)) {
             return -EINVAL;
@@ -279,6 +342,7 @@ static int bq769x2_emul_init(const struct emul *target, const struct device *par
     em_data->fail_read_count = 0U;
     em_data->tracked_read_address = UINT16_MAX;
     em_data->tracked_read_attempts = 0U;
+    bq769x2_emul_reset_security(target);
 
     return 0;
 }

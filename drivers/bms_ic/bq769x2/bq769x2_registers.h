@@ -522,6 +522,10 @@ union bq769x2_reg_bat_status {
     uint16_t u16;
 };
 
+#define BQ769X2_SECURITY_STATE_FULL_ACCESS 1U
+#define BQ769X2_SECURITY_STATE_UNSEALED    2U
+#define BQ769X2_SECURITY_STATE_SEALED      3U
+
 #define bq769x2_reg_alarm_sf_alert_mask_a bq769x2_reg_safety_a
 
 #define bq769x2_reg_alarm_sf_alert_mask_b bq769x2_reg_safety_b
